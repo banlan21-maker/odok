@@ -22,6 +22,15 @@ export const INITIAL_INK = 10;
 export const DAILY_WRITE_LIMIT = 2;
 export const DAILY_FREE_WRITES = 1;
 
+/**
+ * 잉크 지급 후 잔액. 상한(INK_MAX)까지만 늘리되, 선물 등으로 이미 상한을 넘은 잔액은 깎지 않는다.
+ * (서버 claimMailbox와 같은 규칙 — 두 곳의 상한이 달라 잔액이 잘리던 문제 방지)
+ */
+export const addInkCapped = (current, amount) => {
+  const cur = Number(current) || 0;
+  return Math.max(cur, Math.min(INK_MAX, cur + amount));
+};
+
 /** 잉크 1개당 XP */
 export const getXpPerInk = () => XP_PER_INK;
 

@@ -22,6 +22,7 @@ const PremiumCoverModal = ({
   userProfile,
   appId,
   deductInk,
+  refundInkSpend,
   onCoverGenerated,  // (coverUrl) => void — 표지 생성 완료
   onSkip,            // () => void — 무료로 건너뜀
   onViewBook,        // () => void — 책 보러 가기
@@ -69,7 +70,7 @@ const PremiumCoverModal = ({
       setLoadingMsgIndex(prev => (prev + 1) % loadingMessages.length);
     }, 3000);
 
-    const doGenerate = async () => {
+    const doGenerate = async (paidInk = false) => {
       try {
         const coverUrl = await generatePremiumCover(
           book.id,
@@ -84,9 +85,15 @@ const PremiumCoverModal = ({
       } catch (err) {
         clearInterval(msgInterval);
         console.error('[PremiumCoverModal] 표지 생성 실패:', err);
-        setError('표지 생성에 실패했습니다. 잉크는 차감되지 않았습니다.');
+        if (paidInk) {
+          const refunded = await refundInkSpend?.(COVER_INK_COST);
+          setError(refunded
+            ? '표지 생성에 실패했습니다. 사용한 잉크는 돌려드렸어요.'
+            : '표지 생성에 실패했습니다. 잉크 환불에 실패했으니 고객센터에 문의해주세요.');
+        } else {
+          setError('표지 생성에 실패했습니다. 잠시 후 다시 시도해주세요.');
+        }
         setPhase('select');
-        // 잉크는 생성 실패 시 환불 (이미 차감하지 않았으므로 별도 처리 불필요)
       }
     };
 
@@ -110,7 +117,7 @@ const PremiumCoverModal = ({
         setPhase('select');
         return;
       }
-      await doGenerate();
+      await doGenerate(true);
     }
   };
 

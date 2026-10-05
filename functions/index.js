@@ -1366,6 +1366,45 @@ exports.generateBookCover = onCall(
   }
 );
 
+// 잉크 상한 — 앱(src/utils/levelUtils.js INK_MAX)과 반드시 같게. 상한을 넘은 잔액은 깎지 않는다.
+const INK_MAX = 999;
+const GIFT_INK_MAX = 9999; // 선물 수령만 예외 상한 (앱은 999를 넘은 잔액을 깎지 않음)
+function addInkCapped(current, amount) {
+  const cur = Number(current) || 0;
+  return Math.max(cur, Math.min(INK_MAX, cur + amount));
+}
+
+// 월간 챌린지 — 앱 src/utils/challengeUtils.js 와 같은 규칙 (바꾸면 두 곳 함께)
+const CHALLENGE_START = "2026_04";
+function getChallengeMonthKey(date = new Date()) {
+  const kst = new Date(date.getTime() + 9 * 60 * 60 * 1000); // 한국 시간 기준
+  return `${kst.getUTCFullYear()}_${String(kst.getUTCMonth() + 1).padStart(2, "0")}`;
+}
+// 트랜잭션 안에서 호출: 달이 지났으면 지난달 완독 챌린지 결산 + 초기화 필드를 돌려준다 (전환 불필요 시 null)
+function buildChallengeRollover(data, monthKey) {
+  if (data.challenge_month === monthKey) return null;
+  const update = {
+    challenge_month: monthKey,
+    challenge_reads: 0,
+    challenge_writes: 0,
+    challenge_likes: 0,
+    challenge_attendance: 0,
+    challenge_claimed_map: {},
+    challenge_claimed: false,
+  };
+  const prev = data.challenge_month;
+  if (prev && prev >= CHALLENGE_START && data.challenge_settled_month !== prev) {
+    const reads = data.challenge_reads || 0;
+    const success = reads >= 5;
+    const alreadyClaimed = !!data.challenge_claimed_map?.reads || data.challenge_claimed === true;
+    const rewarded = success && !alreadyClaimed;
+    if (rewarded) update.ink = addInkCapped(data.ink, 10);
+    update.challenge_settled_month = prev;
+    update.challenge_last_result = { monthKey: prev, reads, goal: 5, result: success ? "success" : "fail", rewarded, seen: false };
+  }
+  return update;
+}
+
 // 아이템 AI 함수 입력 상한 (클라이언트는 파트 단위로 보냄 — 파트 하나는 보통 3천 자 이내)
 const MAX_ITEM_INPUT_CHARS = 20000;
 
@@ -1472,11 +1511,18 @@ exports.giftItem = onCall(
       .collection("users").doc(senderUid)
       .collection("profile").doc("info");
 
+    const recipientRef = adminDb
+      .collection("artifacts").doc(safeAppId)
+      .collection("users").doc(recipientUid)
+      .collection("profile").doc("info");
+
     try {
       let senderName = "누군가";
       await adminDb.runTransaction(async (transaction) => {
         const senderSnap = await transaction.get(senderRef);
         if (!senderSnap.exists) throw new Error("보내는 사람 프로필을 찾을 수 없습니다.");
+        const recipientSnap = await transaction.get(recipientRef);
+        if (!recipientSnap.exists) throw new Error("받는 사람을 찾을 수 없습니다.");
 
         const senderData = senderSnap.data();
         senderName = senderData.nickname || "누군가";
@@ -1550,11 +1596,18 @@ exports.giftInk = onCall(
       .collection("users").doc(senderUid)
       .collection("profile").doc("info");
 
+    const recipientRef = adminDb
+      .collection("artifacts").doc(safeAppId)
+      .collection("users").doc(recipientUid)
+      .collection("profile").doc("info");
+
     try {
       let senderName = "누군가";
       await adminDb.runTransaction(async (transaction) => {
         const senderSnap = await transaction.get(senderRef);
         if (!senderSnap.exists) throw new Error("보내는 사람 프로필을 찾을 수 없습니다.");
+        const recipientSnap = await transaction.get(recipientRef);
+        if (!recipientSnap.exists) throw new Error("받는 사람을 찾을 수 없습니다.");
 
         const senderData = senderSnap.data();
         senderName = senderData.nickname || "누군가";
@@ -1670,9 +1723,9 @@ exports.claimMailbox = onCall(
 
         const updates = {};
         if (inkDelta > 0) {
-          const INK_MAX = 9999;
-          const currentInk = profileData.ink ?? 0;
-          updates.ink = Math.min(INK_MAX, currentInk + inkDelta);
+          // 선물은 보낸 사람이 실제로 쓴 잉크라 일반 상한(999)으로 자르지 않는다 (안전 상한만 9999)
+          const cur = Number(profileData.ink) || 0;
+          updates.ink = Math.max(cur, Math.min(GIFT_INK_MAX, cur + inkDelta));
         }
         for (const [itemId, qty] of Object.entries(itemDeltas)) {
           const current = profileData.inventory?.[itemId] ?? 0;
@@ -2320,9 +2373,7 @@ exports.onBookLiked = onDocumentCreated(
     if (!like?.bookId) return;
 
     const appId = event.params.appId;
-    const CHALLENGE_START = "2026_04";
-    const now = new Date();
-    const challengeMonthKey = `${now.getFullYear()}_${String(now.getMonth() + 1).padStart(2, "0")}`;
+    const challengeMonthKey = getChallengeMonthKey();
     if (challengeMonthKey < CHALLENGE_START) return;
 
     try {
@@ -2330,40 +2381,31 @@ exports.onBookLiked = onDocumentCreated(
       const bookRef = adminDb.collection("artifacts").doc(appId).collection("books").doc(like.bookId);
       const bookSnap = await bookRef.get();
       if (!bookSnap.exists) return;
-      const book = bookSnap.data();
-      const authorId = book.authorId;
+      const authorId = bookSnap.data().authorId;
       if (!authorId) return;
 
-      // 본인 책 좋아요는 카운트 안 함
+      // 본인 책 좋아요는 카운트 안 함 (좋아요 문서 ID = '{좋아요한 uid}_{bookId}')
       const likeDocId = event.params.likeId;
-      const likerUid = likeDocId.split("_")[1]; // 보통 bookId_userId 형식
-      if (likerUid === authorId) return;
+      const likerUid = likeDocId.split("_")[0];
+      if (!likerUid || likerUid === authorId) return;
 
-      // 작가 프로필 업데이트
-      const profileRef = adminDb.collection("artifacts").doc(appId)
-        .collection("users").doc(authorId)
-        .collection("profile").doc("info");
-      const profileSnap = await profileRef.get();
-      if (!profileSnap.exists) return;
-      const profile = profileSnap.data();
+      const userRoot = adminDb.collection("artifacts").doc(appId).collection("users").doc(authorId);
+      const profileRef = userRoot.collection("profile").doc("info");
+      // 같은 사람의 같은 책 좋아요는 한 달에 한 번만 (취소 후 다시 눌러 진행도를 올리는 것 방지)
+      const markRef = userRoot.collection("challenge_like_marks").doc(`${challengeMonthKey}_${likeDocId}`);
 
-      if (profile.challenge_month === challengeMonthKey) {
-        await profileRef.update({
-          challenge_likes: (profile.challenge_likes || 0) + 1,
-        });
-      } else {
-        // 월이 바뀌면 모든 챌린지 리셋
-        await profileRef.update({
-          challenge_month: challengeMonthKey,
-          challenge_reads: 0,
-          challenge_writes: 0,
-          challenge_likes: 1,
-          challenge_attendance: 0,
-          challenge_claimed_map: {},
-          challenge_claimed: false,
-        });
-      }
-      logger.info(`[onBookLiked] ${authorId} challenge_likes +1`);
+      const counted = await adminDb.runTransaction(async (tx) => {
+        const [profileSnap, markSnap] = await Promise.all([tx.get(profileRef), tx.get(markRef)]);
+        if (!profileSnap.exists || markSnap.exists) return false;
+        const profile = profileSnap.data();
+        const rollover = buildChallengeRollover(profile, challengeMonthKey);
+        const update = rollover || {};
+        update.challenge_likes = (rollover ? 0 : (profile.challenge_likes || 0)) + 1;
+        tx.update(profileRef, update);
+        tx.set(markRef, { likerUid, bookId: like.bookId, at: admin.firestore.FieldValue.serverTimestamp() });
+        return true;
+      });
+      if (counted) logger.info(`[onBookLiked] ${authorId} challenge_likes +1`);
     } catch (err) {
       logger.error("[onBookLiked] 오류:", err);
     }

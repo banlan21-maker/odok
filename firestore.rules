@@ -53,10 +53,10 @@ service cloud.firestore {
         }
 
         // Other user subcollections
-        // mailbox(선물함)·ink_history(잉크 기록)는 서버 함수(Admin SDK)만 쓴다 → 위조 선물 수령 방지
+        // mailbox(선물함)·ink_history(잉크 기록)·challenge_like_marks(좋아요 챌린지 집계)는 서버 함수(Admin SDK)만 쓴다
         match /{sub}/{rest=**} {
           allow read: if isOwner(userId);
-          allow write: if isOwner(userId) && !(sub in ['mailbox', 'ink_history']);
+          allow write: if isOwner(userId) && !(sub in ['mailbox', 'ink_history', 'challenge_like_marks']);
         }
       }
 

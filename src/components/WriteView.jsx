@@ -357,7 +357,7 @@ const ROMANCE_PLOT_TYPES = [
   { id: 'second_lead', emoji: '💫', name: '짝사랑에서 메인' },
 ];
 
-const WriteView = ({ user, userProfile, t, onBookGenerated, slotStatus, setView, setSelectedBook, error, setError, deductInk, addInk, onGeneratingChange, onGenerationComplete, authorProfiles = {}, appId, onSaveFairytale }) => {
+const WriteView = ({ user, userProfile, t, onBookGenerated, slotStatus, setView, setSelectedBook, error, setError, deductInk, refundInkSpend, onGeneratingChange, onGenerationComplete, authorProfiles = {}, appId, onSaveFairytale }) => {
   // 메인 카테고리 목록 (6개)
   const categories = [
     { id: 'webnovel', name: t?.cat_webnovel || '웹소설', icon: '📱', isNovel: true, isSingle: true },
@@ -442,7 +442,7 @@ const WriteView = ({ user, userProfile, t, onBookGenerated, slotStatus, setView,
       if (setSelectedBook) setSelectedBook(saved);
       if (setView) setView('book_detail');
     } catch (e) {
-      if (deducted && typeof addInk === 'function') { try { await addInk(50); } catch { /* 환불 실패 무시 */ } }
+      if (deducted && typeof refundInkSpend === 'function') { await refundInkSpend(50); }
       setLocalError('동화 생성에 실패했어요. 다시 시도해주세요.');
       console.error('[동화공방] 생성 오류:', e);
     } finally {

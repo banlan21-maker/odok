@@ -3,9 +3,10 @@ import imageCompression from 'browser-image-compression';
 import { Droplets, Save, Camera, Video, Lock, BookOpen, Flame, TrendingUp, ChevronDown } from 'lucide-react';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { showRewardVideoAd } from '../utils/admobService';
-import { doc, updateDoc, serverTimestamp } from 'firebase/firestore';
+import { doc, updateDoc, serverTimestamp, runTransaction } from 'firebase/firestore';
 import { db, storage } from '../firebase';
 import { ACHIEVEMENTS } from '../utils/achievementUtils';
+import { addInkCapped } from '../utils/levelUtils';
 
 const ProfileView = ({
   user,
@@ -73,10 +74,15 @@ const ProfileView = ({
     setIsClaiming(true);
     try {
       const profileRef = doc(db, 'artifacts', appId, 'users', user.uid, 'profile', 'info');
-      await updateDoc(profileRef, {
-        [`challenge_claimed_map.${challenge.id}`]: true
+      await runTransaction(db, async (tx) => {
+        const snap = await tx.get(profileRef);
+        const data = snap.data() || {};
+        if (data.challenge_claimed_map?.[challenge.id]) return; // 이미 수령
+        tx.update(profileRef, {
+          [`challenge_claimed_map.${challenge.id}`]: true,
+          ink: addInkCapped(data.ink, challenge.reward),
+        });
       });
-      await addInk(challenge.reward);
     } catch (err) {
       console.error('챌린지 보상 오류:', err);
       if (setError) setError('보상 받기에 실패했습니다.');

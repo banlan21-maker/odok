@@ -186,7 +186,7 @@ const App = () => {
     pendingBookData, setPendingBookData,
     showLevelUpModal, setShowLevelUpModal,
     newLevel, setNewLevel,
-    deductInk, addInk,
+    deductInk, addInk, refundInkSpend,
     confirmOpenBook,
     handleWatchAdForRead, handleBookClick,
     challengeResult, setChallengeResult,
@@ -777,7 +777,7 @@ const App = () => {
                   <WriteView
                     user={user} userProfile={userProfile} t={t} onBookGenerated={handleBookGenerated}
                     slotStatus={slotStatus} setView={setView} setSelectedBook={setSelectedBook}
-                    error={error} setError={setError} deductInk={deductInk} addInk={addInk}
+                    error={error} setError={setError} deductInk={deductInk} addInk={addInk} refundInkSpend={refundInkSpend}
                     onGeneratingChange={setIsWritingInProgress} onGenerationComplete={() => { }}
                     authorProfiles={authorProfiles} appId={appId}
                     onSaveFairytale={saveFairytale}
@@ -882,6 +882,7 @@ const App = () => {
             userProfile={userProfile}
             appId={appId}
             deductInk={deductInk}
+            refundInkSpend={refundInkSpend}
             onCoverGenerated={(coverUrl) => {
               // Firestore에서 최신 book을 가져와 selectedBook 업데이트
               const updatedBook = books.find(b => b.id === showWritingCompleteModal.book.id);

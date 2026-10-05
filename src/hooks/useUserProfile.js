@@ -1,11 +1,12 @@
 import { useState, useEffect, useRef } from 'react';
 import {
-  doc, setDoc, getDoc, updateDoc, onSnapshot, serverTimestamp, increment, deleteDoc, getDocs, collection
+  doc, setDoc, getDoc, updateDoc, onSnapshot, serverTimestamp, increment, deleteDoc, getDocs, collection, runTransaction
 } from 'firebase/firestore';
 import { signOut, deleteUser } from 'firebase/auth';
 import { auth, db } from '../firebase';
+import { rolloverChallengeIfNeeded, getChallengeMonthKey, CHALLENGE_START } from '../utils/challengeUtils';
 import { getTodayDateKey } from '../utils/dateUtils';
-import { getLevelFromXp, getGradeInfo, getAttendanceInk, getXpToNextLevel, getLevelProgressPercent, DAILY_WRITE_LIMIT } from '../utils/levelUtils';
+import { getLevelFromXp, getGradeInfo, getAttendanceInk, getXpToNextLevel, getLevelProgressPercent, DAILY_WRITE_LIMIT, addInkCapped } from '../utils/levelUtils';
 import { checkAndUnlockAchievements } from '../utils/achievementUtils';
 
 const rawAppId = typeof __app_id !== 'undefined' ? __app_id : 'odok-app-default';
@@ -32,47 +33,39 @@ export const useUserProfile = ({ user, setView, setError, viewRef }) => {
     if (attendanceCheckedRef.current) return;
     attendanceCheckedRef.current = true;
     try {
-      const snap = await getDoc(profileRef);
-      const data = snap.exists() ? snap.data() : {};
-      if (data.lastAttendanceDate === today) return;
-      const currentInk = data.ink || 0;
-      const level = getLevelFromXp(data.xp ?? 0);
-      const attendanceInk = getAttendanceInk(level);
-      const nextInk = Math.min(INK_MAX, currentInk + attendanceInk);
+      await rolloverChallengeIfNeeded(profileRef);
+      const challengeMonthKey = getChallengeMonthKey();
+      const attendanceInk = await runTransaction(db, async (tx) => {
+        const snap = await tx.get(profileRef);
+        const data = snap.exists() ? snap.data() : {};
+        if (data.lastAttendanceDate === today) return null;
+        const currentInk = data.ink || 0;
+        const level = getLevelFromXp(data.xp ?? 0);
+        const attendanceInk = getAttendanceInk(level);
+        const nextInk = addInkCapped(currentInk, attendanceInk);
 
-      // attendanceStreak 계산
-      let newStreak = 1;
-      if (data.lastAttendanceDate) {
-        const lastDate = new Date(data.lastAttendanceDate);
-        const todayDate = new Date(today);
-        const diffDays = Math.round((todayDate - lastDate) / (1000 * 60 * 60 * 24));
-        if (diffDays === 1) {
-          newStreak = (data.attendanceStreak || 0) + 1;
+        // attendanceStreak 계산
+        let newStreak = 1;
+        if (data.lastAttendanceDate) {
+          const lastDate = new Date(data.lastAttendanceDate);
+          const todayDate = new Date(today);
+          const diffDays = Math.round((todayDate - lastDate) / (1000 * 60 * 60 * 24));
+          if (diffDays === 1) {
+            newStreak = (data.attendanceStreak || 0) + 1;
+          }
         }
-      }
 
-      const updatePayload = { lastAttendanceDate: today, ink: nextInk, attendanceStreak: newStreak };
+        const updatePayload = { lastAttendanceDate: today, ink: nextInk, attendanceStreak: newStreak };
 
-      // 월간 챌린지: 출석 카운터 증가 (2026_04부터)
-      const _now = new Date();
-      const challengeMonthKey = `${_now.getFullYear()}_${String(_now.getMonth() + 1).padStart(2, '0')}`;
-      const CHALLENGE_START = '2026_04';
-      if (challengeMonthKey >= CHALLENGE_START) {
-        if (data.challenge_month === challengeMonthKey) {
+        // 월간 챌린지: 출석 카운터 증가 (월 전환·결산은 위 rolloverChallengeIfNeeded가 먼저 처리)
+        if (challengeMonthKey >= CHALLENGE_START && data.challenge_month === challengeMonthKey) {
           updatePayload.challenge_attendance = (data.challenge_attendance || 0) + 1;
-        } else {
-          // 월이 바뀌면 모든 챌린지 리셋
-          updatePayload.challenge_month = challengeMonthKey;
-          updatePayload.challenge_reads = 0;
-          updatePayload.challenge_writes = 0;
-          updatePayload.challenge_likes = 0;
-          updatePayload.challenge_attendance = 1;
-          updatePayload.challenge_claimed_map = {};
-          updatePayload.challenge_claimed = false;
         }
-      }
 
-      await updateDoc(profileRef, updatePayload);
+        tx.update(profileRef, updatePayload);
+        return attendanceInk;
+      });
+      if (attendanceInk === null) return;
       setLastAttendanceInk(attendanceInk);
       setShowAttendanceModal(true);
     } catch (e) {

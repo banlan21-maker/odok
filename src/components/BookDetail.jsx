@@ -9,6 +9,7 @@ import { getCoverImageFromBook, hasPremiumCover } from '../utils/bookCovers';
 import { collection, addDoc, deleteDoc, doc, onSnapshot, serverTimestamp, setDoc, updateDoc, increment, runTransaction, getDoc } from 'firebase/firestore';
 import { deleteBookAdmin } from '../utils/aiService';
 import { db } from '../firebase';
+import { rolloverChallengeIfNeeded, getChallengeMonthKey, CHALLENGE_START } from '../utils/challengeUtils';
 import { httpsCallable } from 'firebase/functions';
 import { functions } from '../firebase';
 import { generateSeriesEpisode } from '../utils/aiService';
@@ -553,29 +554,11 @@ const BookDetail = ({ book, onClose, onBookUpdate, fontSize = 'text-base', user,
     try {
       await setDoc(completionRef, { userId: user.uid, bookId, createdAt: serverTimestamp() });
       await updateDoc(bookRef, { completions: increment(1) });
-      // 월간 챌린지: 완독 챌린지 카운트 (2026_04부터, 본인 책 제외)
-      const CHALLENGE_START = '2026_04';
-      if (book?.authorId !== user.uid) {
+      // 월간 챌린지: 완독 챌린지 카운트 (2026_04부터, 본인 책 제외). 월 전환·결산은 공통 함수가 먼저 처리
+      if (!isOwnBook && getChallengeMonthKey() >= CHALLENGE_START) {
         const profileRef = doc(db, 'artifacts', appId, 'users', user.uid, 'profile', 'info');
-        const _now = new Date();
-        const challengeMonthKey = `${_now.getFullYear()}_${String(_now.getMonth() + 1).padStart(2, '0')}`;
-        if (challengeMonthKey >= CHALLENGE_START) {
-          const storedMonth = userProfile?.challenge_month;
-          if (storedMonth === challengeMonthKey) {
-            await updateDoc(profileRef, { challenge_reads: increment(1) });
-          } else {
-            // 월이 바뀌면 모든 챌린지 카운터/보상 리셋
-            await updateDoc(profileRef, {
-              challenge_month: challengeMonthKey,
-              challenge_reads: 1,
-              challenge_writes: 0,
-              challenge_likes: 0,
-              challenge_attendance: 0,
-              challenge_claimed_map: {},
-              challenge_claimed: false,
-            });
-          }
-        }
+        await rolloverChallengeIfNeeded(profileRef);
+        await updateDoc(profileRef, { challenge_reads: increment(1) });
       }
     } catch (err) {
       console.error('완독 처리 실패:', err);

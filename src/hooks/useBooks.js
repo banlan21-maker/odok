@@ -3,6 +3,7 @@ import {
     collection, query, onSnapshot, where, getDocs, doc, getDoc, addDoc, serverTimestamp, updateDoc, increment, setDoc, deleteDoc, Timestamp, runTransaction
 } from 'firebase/firestore';
 import { db } from '../firebase';
+import { rolloverChallengeIfNeeded, getChallengeMonthKey, CHALLENGE_START } from '../utils/challengeUtils';
 import { startOfDay, startOfWeek, endOfWeek } from 'date-fns';
 import { getTodayDateKey } from '../utils/dateUtils';
 import { getLevelFromXp, getGradeInfo, INK_MAX, DAILY_WRITE_LIMIT, DAILY_FREE_WRITES } from '../utils/levelUtils';
@@ -493,11 +494,8 @@ export const useBooks = ({ user, userProfile, setError, deductInk, addInk, setSh
             const profileRef = doc(db, 'artifacts', appId, 'users', user.uid, 'profile', 'info');
             try {
                 const nextDailyWriteCount = lastBookCreatedDate === todayDateKey ? dailyWriteCount + 1 : 1;
-                const _now = new Date();
-                const challengeMonthKey = `${_now.getFullYear()}_${String(_now.getMonth() + 1).padStart(2, '0')}`;
-                const CHALLENGE_START = '2026_04';
-                const isChallengeActive = challengeMonthKey >= CHALLENGE_START;
-                const storedMonth = userProfile?.challenge_month;
+                // 챌린지 월은 한국 시간 기준 (서버 집계와 동일)
+                const isChallengeActive = getChallengeMonthKey() >= CHALLENGE_START;
 
                 const updateData = {
                     bookCount: increment(1),
@@ -506,18 +504,9 @@ export const useBooks = ({ user, userProfile, setError, deductInk, addInk, setSh
                 };
 
                 if (isChallengeActive) {
-                    if (storedMonth === challengeMonthKey) {
-                        updateData.challenge_writes = increment(1);
-                    } else {
-                        // 월이 바뀌면 모든 챌린지 리셋
-                        updateData.challenge_month = challengeMonthKey;
-                        updateData.challenge_reads = 0;
-                        updateData.challenge_writes = 1;
-                        updateData.challenge_likes = 0;
-                        updateData.challenge_attendance = 0;
-                        updateData.challenge_claimed_map = {};
-                        updateData.challenge_claimed = false;
-                    }
+                    // 월 전환·결산은 공통 함수가 먼저 처리 → 여기서는 카운트만
+                    await rolloverChallengeIfNeeded(profileRef);
+                    updateData.challenge_writes = increment(1);
                 }
 
                 await updateDoc(profileRef, updateData);
