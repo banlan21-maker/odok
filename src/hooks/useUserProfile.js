@@ -2,8 +2,13 @@ import { useState, useEffect, useRef } from 'react';
 import {
   doc, setDoc, getDoc, updateDoc, onSnapshot, serverTimestamp, increment, deleteDoc, getDocs, collection, runTransaction
 } from 'firebase/firestore';
-import { signOut, deleteUser } from 'firebase/auth';
-import { auth, db } from '../firebase';
+import { normalizeNickname, isReservedNickname } from '../utils/nicknameUtils';
+import { signOut } from 'firebase/auth';
+import { httpsCallable } from 'firebase/functions';
+import { Capacitor } from '@capacitor/core';
+import { FirebaseAuthentication } from '@capacitor-firebase/authentication';
+import { auth, db, functions } from '../firebase';
+import { clearPushToken } from '../utils/pushCleanup';
 import { rolloverChallengeIfNeeded, getChallengeMonthKey, CHALLENGE_START } from '../utils/challengeUtils';
 import { getTodayDateKey } from '../utils/dateUtils';
 import { getLevelFromXp, getGradeInfo, getAttendanceInk, getXpToNextLevel, getLevelProgressPercent, DAILY_WRITE_LIMIT, addInkTo } from '../utils/levelUtils';
@@ -28,6 +33,14 @@ export const useUserProfile = ({ user, setView, setError, viewRef }) => {
 
   // 출석을 확인한 날짜 (true/false가 아니라 날짜로 기억해야 앱을 켠 채 자정을 넘겨도 다음 날 출석이 처리됨)
   const attendanceCheckedRef = useRef(null);
+  // 마지막으로 서버에서 받아 화면에 반영한 값 — 서버 값이 바뀐 필드만 다시 반영해 편집 중인 입력을 지킨다
+  const lastSyncedRef = useRef({});
+  const syncFromServer = (key, value, setter) => {
+    const serialized = JSON.stringify(value ?? null);
+    if (lastSyncedRef.current[key] === serialized) return;
+    lastSyncedRef.current[key] = serialized;
+    if (value !== undefined && value !== null) setter(value);
+  };
 
   const checkAttendance = async (profileRef, today) => {
     if (attendanceCheckedRef.current === today) return;
@@ -74,6 +87,21 @@ export const useUserProfile = ({ user, setView, setError, viewRef }) => {
     }
   };
 
+  useEffect(() => {
+    if (!user) return;
+    const current = { language, fontSize, darkMode, notifSettings };
+    const changed = Object.entries(current).filter(([k, v]) =>
+      v !== undefined && lastSyncedRef.current[k] !== undefined && lastSyncedRef.current[k] !== JSON.stringify(v ?? null));
+    if (changed.length === 0) return;
+    const timer = setTimeout(() => {
+      const update = Object.fromEntries(changed);
+      changed.forEach(([k, v]) => { lastSyncedRef.current[k] = JSON.stringify(v ?? null); });
+      updateDoc(doc(db, 'artifacts', appId, 'users', user.uid, 'profile', 'info'), update)
+        .catch((e) => console.warn('[설정] 자동 저장 실패', e));
+    }, 600);
+    return () => clearTimeout(timer);
+  }, [user, language, fontSize, darkMode, notifSettings]);
+
   // 앱을 켠 채 자정을 넘기거나, 백그라운드에서 다음 날 돌아왔을 때 출석 처리
   useEffect(() => {
     if (!user) return;
@@ -100,6 +128,7 @@ export const useUserProfile = ({ user, setView, setError, viewRef }) => {
       return;
     }
     attendanceCheckedRef.current = null;
+    lastSyncedRef.current = {};
     const profileRef = doc(db, 'artifacts', appId, 'users', user.uid, 'profile', 'info');
 
     const initProfile = async () => {
@@ -237,14 +266,12 @@ export const useUserProfile = ({ user, setView, setError, viewRef }) => {
 
         checkAndUnlockAchievements(user.uid, data);
         setUserProfile(data);
-        if (data.nickname) {
-          setTempNickname(data.nickname);
-        }
-
-        if (data.language) setLanguage(data.language);
-        if (data.fontSize) setFontSize(data.fontSize);
-        if (data.darkMode !== undefined) setDarkMode(data.darkMode);
-        if (data.notifSettings) setNotifSettings(data.notifSettings);
+        syncFromServer('nickname', data.nickname || null, setTempNickname);
+        syncFromServer('bio', data.bio ?? '', setTempBio);
+        syncFromServer('language', data.language, setLanguage);
+        syncFromServer('fontSize', data.fontSize, setFontSize);
+        syncFromServer('darkMode', data.darkMode, setDarkMode);
+        syncFromServer('notifSettings', data.notifSettings, setNotifSettings);
 
         const today = getTodayDateKey();
         if (data.lastAttendanceDate !== today) checkAttendance(profileRef, today);
@@ -315,7 +342,11 @@ export const useUserProfile = ({ user, setView, setError, viewRef }) => {
 
       const nicknamePattern = /^[가-힣a-zA-Z0-9\s]+$/;
       if (!nicknamePattern.test(newNickname)) {
-        setError('닉네임은 한글, 영어, 숫자, 공백만 사용할 수 있습니다.');
+        setError('닉네임은 완성된 한글, 영어, 숫자, 공백만 사용할 수 있습니다. (ㅋㅋ 같은 자음·모음만은 안 돼요)');
+        return;
+      }
+      if (isReservedNickname(newNickname)) {
+        setError('운영자로 오해할 수 있는 닉네임은 쓸 수 없어요.');
         return;
       }
 
@@ -335,6 +366,29 @@ export const useUserProfile = ({ user, setView, setError, viewRef }) => {
         updateData.nickname = newNickname;
         if (isNicknameChanged && !isFirstTimeUser) {
           updateData.lastNicknameChangeDate = serverTimestamp();
+        }
+      }
+
+      // 닉네임을 새로 정하거나 바꿀 때: 예약 문서로 중복 방지 (규칙상 남이 가진 이름은 만들 수 없음)
+      if (updateData.nickname) {
+        const newKey = normalizeNickname(newNickname);
+        const oldKey = currentProfile?.nickname ? normalizeNickname(currentProfile.nickname) : null;
+        try {
+          await runTransaction(db, async (tx) => {
+            const newRef = doc(db, 'artifacts', appId, 'nicknames', newKey);
+            const snap = await tx.get(newRef);
+            if (snap.exists() && snap.data().uid !== user.uid) throw new Error('NICKNAME_TAKEN');
+            const oldRef = oldKey && oldKey !== newKey ? doc(db, 'artifacts', appId, 'nicknames', oldKey) : null;
+            const oldSnap = oldRef ? await tx.get(oldRef) : null;
+            if (!snap.exists()) tx.set(newRef, { uid: user.uid, nickname: newNickname, createdAt: serverTimestamp() });
+            if (oldSnap?.exists() && oldSnap.data().uid === user.uid) tx.delete(oldRef);
+          });
+        } catch (e) {
+          if (e.message === 'NICKNAME_TAKEN') {
+            setError('이미 다른 작가가 쓰고 있는 닉네임이에요.');
+            return;
+          }
+          throw e;
         }
       }
 
@@ -423,42 +477,29 @@ export const useUserProfile = ({ user, setView, setError, viewRef }) => {
   };
 
   // 계정 탈퇴
+  // 계정 탈퇴: 서버(deleteAccount)가 공개 책·댓글을 '탈퇴한 작가'로 바꾸고 개인 데이터를 지운 뒤 마지막에 계정을 삭제한다.
+  // (예전엔 앱이 프로필을 먼저 지우고 계정 삭제를 시도해서, '최근 로그인 필요' 오류가 나면 데이터만 사라지고 계정이 남았음)
   const handleDeleteAccount = async () => {
     if (!user) {
       setError('로그인이 필요합니다.');
-      return;
+      return false;
     }
-
     try {
-      const profileRef = doc(db, 'artifacts', appId, 'users', user.uid, 'profile', 'info');
-
-      const profileSnap = await getDoc(profileRef);
-      if (profileSnap.exists()) {
-        await deleteDoc(profileRef);
-        console.log('✅ 프로필 문서 삭제 완료');
+      await clearPushToken(user.uid);
+      const deleteAccountFn = httpsCallable(functions, 'deleteAccount', { timeout: 300000 });
+      await deleteAccountFn({});
+      if (Capacitor.isNativePlatform()) {
+        await FirebaseAuthentication.signOut().catch(() => {});
       }
-
-      const currentUser = auth.currentUser;
-      if (currentUser && currentUser.uid === user.uid) {
-        await deleteUser(currentUser);
-        console.log('✅ Firebase Auth 계정 삭제 완료');
-      }
-
-      await signOut(auth);
-
-      console.log('✅ 계정 탈퇴 완료');
-      setView('login');
+      await signOut(auth).catch(() => {});
       setUserProfile(null);
+      setView('login');
       setError(null);
+      return true;
     } catch (err) {
       console.error('계정 탈퇴 오류:', err);
-      if (err.code === 'auth/requires-recent-login') {
-        setError('보안을 위해 다시 로그인한 후 탈퇴해주세요.');
-      } else if (err.code === 'auth/network-request-failed') {
-        setError('네트워크 오류가 발생했습니다. 다시 시도해주세요.');
-      } else {
-        setError('계정 탈퇴에 실패했습니다. 다시 시도해주세요.');
-      }
+      alert(err?.message || '탈퇴 처리 중 문제가 생겼어요. 잠시 후 다시 시도해주세요.');
+      return false;
     }
   };
 

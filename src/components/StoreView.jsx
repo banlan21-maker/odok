@@ -4,6 +4,7 @@ import { Droplets, Minus, Plus, X, CheckCircle, Video } from 'lucide-react';
 import { STORE_ITEMS } from '../hooks/useInventory';
 import { showRewardVideoAd } from '../utils/admobService';
 import { formatInk } from '../utils/numberFormat';
+import { canDonate, getLevelFromXp } from '../utils/levelUtils';
 
 const StoreView = ({ userProfile, purchaseItem, isPurchasing, getItemQuantity, onGiftItem, addInk, t = {} }) => {
   const [selectedItem, setSelectedItem] = useState(null);
@@ -27,6 +28,8 @@ const StoreView = ({ userProfile, purchaseItem, isPurchasing, getItemQuantity, o
   };
 
   const currentInk = userProfile?.ink ?? 0;
+  // 선물은 Lv.11 작가부터 (서버 giftItem/giftInk도 같은 기준으로 검사)
+  const canGift = canDonate(getLevelFromXp(userProfile?.xp ?? 0));
 
   const openPurchaseModal = (item) => {
     setSelectedItem(item);
@@ -118,13 +121,19 @@ const StoreView = ({ userProfile, purchaseItem, isPurchasing, getItemQuantity, o
                     <span className="text-sm font-black text-blue-600 dark:text-blue-400">{item.price}{t.store_total_unit ?? '개'}</span>
                   </div>
                   <div className="flex items-center gap-2">
-                    <button
-                      onClick={() => onGiftItem?.(item)}
-                      className="px-3 py-1.5 rounded-xl text-xs font-black border border-slate-200 dark:border-slate-600 text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-700 active:scale-95 transition-all"
-                      title={t.store_gift_tooltip || '팔로우한 작가에게 선물하기'}
-                    >
-                      {t.store_gift_btn || '🎁 선물'}
-                    </button>
+                    {canGift ? (
+                      <button
+                        onClick={() => onGiftItem?.(item)}
+                        className="px-3 py-1.5 rounded-xl text-xs font-black border border-slate-200 dark:border-slate-600 text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-700 active:scale-95 transition-all"
+                        title={t.store_gift_tooltip || '팔로우한 작가에게 선물하기'}
+                      >
+                        {t.store_gift_btn || '🎁 선물'}
+                      </button>
+                    ) : (
+                      <span className="px-2 py-1.5 text-[10px] font-bold text-slate-400" title="선물하기는 Lv.11 작가부터 할 수 있어요">
+                        🔒 선물 Lv.11
+                      </span>
+                    )}
                     <button
                       onClick={() => openPurchaseModal(item)}
                       className="px-5 py-1.5 rounded-xl text-xs font-black bg-orange-500 hover:bg-orange-600 active:scale-95 text-white transition-all"

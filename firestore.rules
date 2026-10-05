@@ -60,6 +60,14 @@ service cloud.firestore {
         }
       }
 
+      // 닉네임 예약 (중복 방지): 문서 ID = 정규화한 닉네임. 비어 있는 이름만 내 것으로 만들 수 있고, 내 것만 지울 수 있음
+      match /nicknames/{nameKey} {
+        allow read: if true;
+        allow create: if isAuth() && request.resource.data.uid == request.auth.uid;
+        allow delete: if isAuth() && resource.data.uid == request.auth.uid;
+        allow update: if false;
+      }
+
       // 2. Books Collection (User Generated Content)
       match /books/{bookId} {
         allow read: if true;

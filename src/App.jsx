@@ -305,7 +305,7 @@ const App = () => {
   const { mailboxItems, unclaimedCount } = useMailbox({ user });
   const { notifications, unreadCount } = useNotificationHistory({ user });
   const [showNotifications, setShowNotifications] = useState(false);
-  const { stats: readingStats } = useReadingStats({ user });
+  const { stats: readingStats } = useReadingStats({ user, refreshKey: view === 'profile' });
 
   const [lastReadRefresh, setLastReadRefresh] = useState(0);
   const { lastReadBook, lastReadRatio, dismiss: dismissLastRead, clearLastRead } = useLastReadBook({ user, books, refreshTrigger: lastReadRefresh });
@@ -474,7 +474,7 @@ const App = () => {
                     <ul className="list-disc list-inside space-y-1 text-xs text-slate-600 dark:text-slate-400">
                       <li><strong>획득:</strong> 출석(하루 1개), 광고 시청(10개), 레벨업 보너스(5개), 월간 챌린지 달성(3~10개), 선물 받기.</li>
                       <li><strong>사용:</strong> 책 읽기(2개, Lv.41부터 1개·한 번 연 책은 24시간 무료), 키워드 변경(1개, Lv.21부터 무료), 동화책(50개), AI 표지(50개 또는 광고), AI 평론(2개), 작가 후원, 문방구 아이템 구매, 선물하기.</li>
-                      <li><strong>XP:</strong> 책 읽기·키워드 변경·동화책·AI 표지·작가 후원에 잉크를 쓰면 1개당 10XP가 쌓여요.</li>
+                      <li><strong>XP:</strong> 책 읽기·키워드 변경·동화책·AI 표지·작가 후원에 잉크를 쓰면 1개당 10XP가 쌓여요. 작가 후원으로 얻는 XP는 하루 100까지예요.</li>
                       <li><strong>보유 한도:</strong> 잉크는 제한 없이 모을 수 있어요. 1,000개부터는 1.2k처럼 줄여서 보여드려요.</li>
                     </ul>
                   </section>
@@ -484,7 +484,7 @@ const App = () => {
                     <p className="text-xs mb-1 text-slate-500 dark:text-slate-400">잉크 사용 시 XP 적립 → 레벨 상승 → 칭호·아이콘이 책 표지 등에 표시됩니다.</p>
                     <ul className="list-disc list-inside space-y-1 text-xs text-slate-600 dark:text-slate-400">
                       <li>🌱 새싹 → ✏️ 작가 → 🪶 숙련 작가 → 🖊️ 베스트 작가 → ✒️ 스타 작가 → 🖋️ 거장 → 🌈 마스터</li>
-                      <li>Lv.11 작가 후원(잉크쏘기) 개방 · Lv.21 키워드 변경 무료 · Lv.41 책 읽기 1잉크로 할인.</li>
+                      <li>Lv.11 작가 후원(잉크쏘기)·아이템 선물 개방 · Lv.21 키워드 변경 무료 · Lv.41 책 읽기 1잉크로 할인.</li>
                     </ul>
                   </section>
 
@@ -848,6 +848,7 @@ const App = () => {
                     <div className="px-5">
                       <ProfileView
                         user={user} userProfile={userProfile} t={t} levelInfo={levelInfo}
+                        books={books} authorProfiles={authorProfiles}
                         tempNickname={tempNickname} setTempNickname={setTempNickname}
                         tempBio={tempBio} setTempBio={setTempBio}
 

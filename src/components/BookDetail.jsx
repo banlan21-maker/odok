@@ -173,7 +173,7 @@ const BookDetail = ({ book, onClose, onBookUpdate, fontSize = 'text-base', user,
       text: textToSave,
       bookId: book.id,
       bookTitle: book.title,
-      authorNickname: book?.isAnonymous ? '익명' : (book.authorNickname || '익명'),
+      authorNickname: book?.isAnonymous ? '익명' : (authorProfiles?.[book.authorId]?.nickname || book.authorName || '익명'),
     });
     if (success !== false) {
       setSavedToast(true);
@@ -1523,7 +1523,7 @@ const BookDetail = ({ book, onClose, onBookUpdate, fontSize = 'text-base', user,
         <ShareImageModal
           selectedText={shareText}
           bookTitle={book.title}
-          authorName={book?.isAnonymous ? '익명' : (book.authorNickname || '익명')}
+          authorName={book?.isAnonymous ? '익명' : (authorProfiles?.[book.authorId]?.nickname || book.authorName || '익명')}
           onClose={() => setShareText(null)}
         />
       )}

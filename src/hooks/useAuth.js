@@ -7,6 +7,7 @@ import {
   signInWithPopup, signInWithCredential, signOut
 } from 'firebase/auth';
 import { auth } from '../firebase';
+import { clearPushToken } from '../utils/pushCleanup';
 import { initializeAdMob } from '../utils/admobService';
 import { StatusBar, Style } from '@capacitor/status-bar';
 
@@ -186,6 +187,7 @@ export const useAuth = ({ setView, viewRef }) => {
 
   const handleLogout = async () => {
     try {
+      await clearPushToken(auth.currentUser?.uid);
       if (Capacitor.isNativePlatform()) {
         await FirebaseAuthentication.signOut();
       }

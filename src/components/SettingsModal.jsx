@@ -29,6 +29,7 @@ const SettingsModal = ({
   setNotifSettings,
 }) => {
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
 
   const allOn = NOTIF_TYPES.every(({ key }) => notifSettings[key] !== false);
   const toggleAll = (on) => {
@@ -294,24 +295,29 @@ const SettingsModal = ({
                 {t?.deleteAccountTitle ?? '정말 탈퇴하시겠어요?'}
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                {t?.deleteAccountDesc ?? '계정을 삭제하면 모든 데이터가 영구적으로 제거되며 복구할 수 없습니다.'}
+                {t?.deleteAccountDesc ?? '잉크·아이템·레벨·팔로우·알림 등 내 정보는 모두 삭제되고 복구할 수 없어요. 이미 공개한 책과 댓글은 작가명이 "탈퇴한 작가"로 바뀌어 남아요.'}
               </p>
             </div>
             <div className="flex gap-2 mt-5">
               <button
                 onClick={() => setShowDeleteConfirm(false)}
-                className="flex-1 py-2.5 rounded-xl text-sm font-bold bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300"
+                disabled={isDeleting}
+                className="flex-1 py-2.5 rounded-xl text-sm font-bold bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 disabled:opacity-50"
               >
                 {t?.cancel ?? '취소'}
               </button>
               <button
-                onClick={() => {
-                  setShowDeleteConfirm(false);
-                  handleDeleteAccount();
+                onClick={async () => {
+                  if (isDeleting) return;
+                  setIsDeleting(true);
+                  const ok = await handleDeleteAccount();
+                  setIsDeleting(false);
+                  if (ok) setShowDeleteConfirm(false);
                 }}
-                className="flex-1 py-2.5 rounded-xl text-sm font-bold bg-red-500 text-white"
+                disabled={isDeleting}
+                className="flex-1 py-2.5 rounded-xl text-sm font-bold bg-red-500 text-white disabled:opacity-60"
               >
-                {t?.confirm ?? '탈퇴하기'}
+                {isDeleting ? '탈퇴 처리 중…' : (t?.deleteAccountConfirm ?? '탈퇴하기')}
               </button>
             </div>
           </div>

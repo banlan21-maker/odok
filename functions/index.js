@@ -5,7 +5,7 @@
 
 const admin = require("firebase-admin");
 const { onCall, HttpsError } = require("firebase-functions/v2/https");
-const { onDocumentCreated } = require("firebase-functions/v2/firestore");
+const { onDocumentCreated, onDocumentWritten } = require("firebase-functions/v2/firestore");
 const logger = require("firebase-functions/logger");
 const { GoogleGenerativeAI } = require("@google/generative-ai");
 
@@ -1481,6 +1481,16 @@ function buildChallengeRollover(data, monthKey) {
   return update;
 }
 
+// 선물 정책 (앱 src/utils/levelUtils.js canDonate·getLevelFromXp와 같은 기준)
+const GIFT_MIN_LEVEL = 11;
+const GIFT_INK_XP_DAILY_CAP = 100; // 잉크 선물로 얻는 XP는 하루 100까지 (부계정끼리 주고받아 XP를 쌓는 것 방지)
+function levelFromXp(xp) {
+  return Math.max(1, Math.min(99, Math.floor(Math.sqrt(Math.max(0, Number(xp) || 0) / 10))));
+}
+function kstDateKey(date = new Date()) {
+  return new Date(date.getTime() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
 // 아이템 AI 함수 입력 상한 (클라이언트는 파트 단위로 보냄 — 파트 하나는 보통 3천 자 이내)
 const MAX_ITEM_INPUT_CHARS = 20000;
 
@@ -1600,6 +1610,9 @@ exports.giftItem = onCall(
 
         const senderData = senderSnap.data();
         senderName = senderData.nickname || "누군가";
+        if (levelFromXp(senderData.xp) < GIFT_MIN_LEVEL) {
+          throw new Error(`선물하기는 Lv.${GIFT_MIN_LEVEL} 작가부터 할 수 있어요.`);
+        }
         const currentInk = senderData.ink ?? 0;
         if (currentInk < totalCost) {
           throw new Error(`잉크가 부족해요! (보유: ${currentInk}개, 필요: ${totalCost}개)`);
@@ -1685,18 +1698,28 @@ exports.giftInk = onCall(
 
         const senderData = senderSnap.data();
         senderName = senderData.nickname || "누군가";
+        if (levelFromXp(senderData.xp) < GIFT_MIN_LEVEL) {
+          throw new Error(`선물하기는 Lv.${GIFT_MIN_LEVEL} 작가부터 할 수 있어요.`);
+        }
         const currentInk = senderData.ink ?? 0;
         if (currentInk < qty) {
           throw new Error(`잉크가 부족해요! (보유: ${currentInk}개, 필요: ${qty}개)`);
         }
 
-        // 잉크 차감 + XP 부여
+        // 잉크 차감 + XP 부여 (하루 상한까지만)
         const currentXp = senderData.xp ?? 0;
-        const xpGain = qty * 10;
+        const today = kstDateKey();
+        const usedToday = senderData.giftXpDate === today ? (senderData.giftXpToday || 0) : 0;
+        const xpGain = Math.min(qty * 10, Math.max(0, GIFT_INK_XP_DAILY_CAP - usedToday));
+        const newXp = currentXp + xpGain;
+        const leveledUp = levelFromXp(newXp) > levelFromXp(currentXp);
         transaction.update(senderRef, {
-          ink: currentInk - qty,
-          xp: currentXp + xpGain,
+          ink: currentInk - qty + (leveledUp ? 5 : 0), // 레벨업 보너스 (앱 getLevelUpInkBonus와 동일)
+          xp: newXp,
+          level: levelFromXp(newXp),
           total_ink_spent: admin.firestore.FieldValue.increment(qty),
+          giftXpDate: today,
+          giftXpToday: usedToday + xpGain,
         });
 
         // 우편함에 잉크 추가
@@ -2319,8 +2342,90 @@ async function sendPushToUser(targetUid, { title, body, data = {} }) {
     logger.info(`[Push] 전송 완료 → uid:${targetUid}`);
   } catch (err) {
     logger.warn(`[Push] 전송 실패 uid:${targetUid}`, err.message);
+    if (["messaging/registration-token-not-registered", "messaging/invalid-registration-token"].includes(err.code)) {
+      await adminDb.doc(`artifacts/${APP_ID}/users/${targetUid}/fcm_tokens/device`).delete().catch(() => {});
+    }
   }
 }
+
+// ─── 회원 탈퇴 ─────────────────────────────────────────────────────────
+// 정책: 공개된 책·댓글은 남기되 작가명을 "탈퇴한 작가"로 바꾸고, 그 외 개인 데이터와 계정은 삭제한다.
+// 순서: 공개 콘텐츠 익명화 → 개인 데이터(users/{uid} 전체)·프로필 사진 삭제 → 마지막에 로그인 계정 삭제.
+// 중간에 실패해도 계정이 남아 있으므로 다시 시도하면 이어서 정리된다.
+const DELETED_AUTHOR_NAME = "탈퇴한 작가";
+
+async function updateInBatches(query, buildUpdate) {
+  let count = 0;
+  let snap = await query.limit(400).get();
+  while (!snap.empty) {
+    const batch = adminDb.batch();
+    snap.docs.forEach((d) => {
+      const upd = buildUpdate(d);
+      if (upd === null) batch.delete(d.ref);
+      else batch.update(d.ref, upd);
+    });
+    await batch.commit();
+    count += snap.size;
+    if (snap.size < 400) break;
+    snap = await query.startAfter(snap.docs[snap.docs.length - 1]).limit(400).get();
+  }
+  return count;
+}
+
+exports.deleteAccount = onCall(
+  { region: REGION, maxInstances: 5, timeoutSeconds: 300 },
+  async (request) => {
+    if (!request.auth) throw new HttpsError("unauthenticated", "로그인이 필요합니다.");
+    const uid = request.auth.uid;
+    const appRef = adminDb.collection("artifacts").doc(APP_ID);
+    const userRef = appRef.collection("users").doc(uid);
+    const publicData = appRef.collection("public").doc("data");
+
+    try {
+      // 1) 공개된 책: 작가명만 '탈퇴한 작가'로 (작가 연결은 끊음)
+      const books = await updateInBatches(
+        appRef.collection("books").where("authorId", "==", uid),
+        () => ({ authorId: null, authorName: DELETED_AUTHOR_NAME, authorDeleted: true })
+      );
+      // 익명으로 쓴 책: 원래 '익명' 표시라 이름은 그대로, 탈퇴 표시만
+      const anonSnap = await userRef.collection("my_anonymous_books").get();
+      for (const d of anonSnap.docs) {
+        await appRef.collection("books").doc(d.id).update({ authorDeleted: true }).catch(() => {});
+      }
+
+      // 2) 댓글: 내용은 남기고 작성자 표시만 바꿈
+      const comments = await updateInBatches(
+        publicData.collection("book_comments").where("userId", "==", uid),
+        () => ({ authorName: DELETED_AUTHOR_NAME, userId: "deleted" })
+      );
+      await updateInBatches(
+        publicData.collection("comments").where("userId", "==", uid),
+        () => ({ nickname: DELETED_AUTHOR_NAME, userId: "deleted" })
+      );
+
+      // 3) 진행 중인 홍보는 내림
+      await updateInBatches(publicData.collection("promotions").where("authorId", "==", uid), () => null);
+
+      // 3-1) 닉네임 예약 해제 (다른 사람이 그 닉네임을 쓸 수 있게)
+      await updateInBatches(appRef.collection("nicknames").where("uid", "==", uid), () => null);
+
+      // 4) 개인 데이터 전체 (프로필·팔로우·선물함·알림·푸시 토큰·익명책 소유 기록 등)
+      await adminDb.recursiveDelete(userRef);
+
+      // 5) 프로필 사진 (책 표지는 남아 있는 책이 쓰므로 유지)
+      await admin.storage().bucket().deleteFiles({ prefix: `users/${uid}/` }).catch((e) => logger.warn("[deleteAccount] 사진 삭제 실패", e.message));
+
+      // 6) 마지막에 로그인 계정 삭제
+      await admin.auth().deleteUser(uid);
+
+      logger.info(`[deleteAccount] ${uid} 탈퇴 완료 (책 ${books}권, 댓글 ${comments}개 익명화)`);
+      return { success: true };
+    } catch (err) {
+      logger.error(`[deleteAccount] ${uid} 실패:`, err);
+      throw new HttpsError("internal", "탈퇴 처리 중 문제가 생겼어요. 잠시 후 다시 시도해주세요.");
+    }
+  }
+);
 
 // ─── 트리거 1: 댓글 작성 → 책 작가에게 알림 ────────────────────────────────
 exports.onCommentCreated = onDocumentCreated(
@@ -2360,26 +2465,31 @@ exports.onCommentCreated = onDocumentCreated(
   }
 );
 
-// ─── 트리거 2: 팔로우 → 팔로우 대상에게 알림 ───────────────────────────────
-exports.onFollowCreated = onDocumentCreated(
+// ─── 트리거 2: 팔로우/언팔로우 → 작가 쪽 팔로워 목록 동기화 + 새 팔로워 알림 ────────
+// 앱은 내 쪽(users/{나}/follows/{작가})에만 쓴다. 예전 트리거는 아무도 쓰지 않는 작가 쪽 followers를
+// 기다려서 팔로우 알림·신작 알림이 서버에서 발송되지 않았다. 여기서 작가 쪽 목록을 대신 맞춘다.
+exports.onFollowWritten = onDocumentWritten(
   {
-    document: "artifacts/{appId}/users/{targetUid}/followers/{followerUid}",
+    document: "artifacts/{appId}/users/{followerUid}/follows/{targetUid}",
     region: REGION,
   },
   async (event) => {
-    const { targetUid, followerUid } = event.params;
+    const { appId, followerUid, targetUid } = event.params;
     if (targetUid === followerUid) return;
+    const mirrorRef = adminDb.doc(`artifacts/${appId}/users/${targetUid}/followers/${followerUid}`);
+    const existed = event.data?.before?.exists;
+    const exists = event.data?.after?.exists;
 
-    // 팔로워 프로필 조회
-    const followerDoc = await adminDb
-      .collection("artifacts").doc(event.params.appId)
-      .collection("users").doc(followerUid)
-      .get();
+    if (!exists) {
+      await mirrorRef.delete().catch(() => {});
+      return;
+    }
+    if (existed) return; // 닉네임 갱신 등 단순 수정
 
-    const followerName = followerDoc.exists
-      ? (followerDoc.data()?.nickname || "누군가")
-      : "누군가";
+    await mirrorRef.set({ followedAt: admin.firestore.FieldValue.serverTimestamp() });
 
+    const followerProfile = await adminDb.doc(`artifacts/${appId}/users/${followerUid}/profile/info`).get();
+    const followerName = followerProfile.exists ? (followerProfile.data()?.nickname || "누군가") : "누군가";
     await sendPushToUser(targetUid, {
       title: "✨ 새 팔로워",
       body: `${followerName}님이 팔로우했습니다`,
@@ -2387,6 +2497,20 @@ exports.onFollowCreated = onDocumentCreated(
     });
   }
 );
+
+// 작가 쪽 followers 목록이 비어 있으면(동기화 트리거 이전의 팔로우) 한 번 채워 넣는다
+async function backfillFollowers(appId, authorId) {
+  const snap = await adminDb.collectionGroup("follows").get();
+  const followerUids = snap.docs
+    .filter((d) => d.id === authorId && d.ref.path.startsWith(`artifacts/${appId}/users/`))
+    .map((d) => d.ref.parent.parent.id)
+    .filter((uid) => uid !== authorId);
+  for (const uid of followerUids) {
+    await adminDb.doc(`artifacts/${appId}/users/${authorId}/followers/${uid}`)
+      .set({ followedAt: admin.firestore.FieldValue.serverTimestamp(), backfilled: true }, { merge: true });
+  }
+  return followerUids;
+}
 
 // ─── 트리거 3: 새 책 발행 → 팔로워들에게 알림 ─────────────────────────────
 exports.onBookCreated = onDocumentCreated(
@@ -2398,7 +2522,7 @@ exports.onBookCreated = onDocumentCreated(
     const book = event.data?.data();
     if (!book) return;
 
-    const { authorId, title, isAnonymous, authorNickname } = book;
+    const { authorId, title, isAnonymous, authorName: bookAuthorName } = book;
     if (!authorId) return;
 
     // 익명 책은 팔로워에게 알림 보내지 않음 (익명성 보호)
@@ -2414,15 +2538,17 @@ exports.onBookCreated = onDocumentCreated(
       .collection("followers")
       .get();
 
-    if (followersSnap.empty) return;
+    let followerUids = followersSnap.docs.map((d) => d.id);
+    if (followerUids.length === 0) followerUids = await backfillFollowers(event.params.appId, authorId);
+    if (followerUids.length === 0) return;
 
-    const authorName = isAnonymous ? "익명" : (authorNickname || "누군가");
+    const authorName = isAnonymous ? "익명" : (bookAuthorName || "누군가");
     const shortTitle = title?.length > 20 ? title.slice(0, 20) + "…" : (title || "새 책");
 
     // 팔로워 각각에게 알림 (최대 50명)
-    const followers = followersSnap.docs.slice(0, 50);
-    const promises = followers.map((doc) =>
-      sendPushToUser(doc.id, {
+    const followers = followerUids.slice(0, 50);
+    const promises = followers.map((uid) =>
+      sendPushToUser(uid, {
         title: `📚 ${authorName}님의 새 책`,
         body: `"${shortTitle}" — 지금 읽어보세요!`,
         data: { type: "new_book", bookId: event.params.bookId, senderName: authorName, bookTitle: shortTitle },

@@ -7,10 +7,13 @@ import { doc, updateDoc, serverTimestamp, runTransaction } from 'firebase/firest
 import { db, storage } from '../firebase';
 import { ACHIEVEMENTS } from '../utils/achievementUtils';
 import { addInkTo } from '../utils/levelUtils';
+import { getChallengeMonthKey, CHALLENGE_START } from '../utils/challengeUtils';
 
 const ProfileView = ({
   user,
   userProfile,
+  books = [],
+  authorProfiles = {},
   t,
   levelInfo,
   tempNickname,
@@ -34,11 +37,17 @@ const ProfileView = ({
   const [showChargeSuccess, setShowChargeSuccess] = useState(false);
   const [isUploadingImage, setIsUploadingImage] = useState(false);
   const [isClaiming, setIsClaiming] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const handleSave = async () => {
+    if (isSaving) return;
+    setIsSaving(true);
+    try { await saveProfile(); } finally { setIsSaving(false); }
+  };
   const [expandedHighlightId, setExpandedHighlightId] = useState(null);
 
   // 섹션별 접기/펼치기 (기본 모두 접힘, 탭 이동 시 리셋)
   const [openSections, setOpenSections] = useState({
-    settings: false,
+    settings: !userProfile?.nickname,
     following: false,
     highlights: false,
     stats: false,
@@ -47,10 +56,8 @@ const ProfileView = ({
   });
   const toggleSection = (key) => setOpenSections(prev => ({ ...prev, [key]: !prev[key] }));
 
-  // 월간 챌린지 계산 (현재달 기준, 2026_04부터 시작)
-  const CHALLENGE_START = '2026_04';
-  const _now = new Date();
-  const challengeMonthKey = `${_now.getFullYear()}_${String(_now.getMonth() + 1).padStart(2, '0')}`;
+  // 월간 챌린지 계산 (저장과 같은 한국 시간 기준 달)
+  const challengeMonthKey = getChallengeMonthKey();
   const challengeActive = challengeMonthKey >= CHALLENGE_START;
   const storedMonth = userProfile?.challenge_month;
   const isCurrentMonth = challengeActive && storedMonth === challengeMonthKey;
@@ -78,6 +85,8 @@ const ProfileView = ({
         const snap = await tx.get(profileRef);
         const data = snap.data() || {};
         if (data.challenge_claimed_map?.[challenge.id]) return; // 이미 수령
+        if (data.challenge_month !== getChallengeMonthKey()) throw new Error('MONTH_CHANGED');
+        if ((data[challenge.field] || 0) < challenge.goal) throw new Error('NOT_REACHED');
         tx.update(profileRef, {
           [`challenge_claimed_map.${challenge.id}`]: true,
           ink: addInkTo(data.ink, challenge.reward),
@@ -85,7 +94,9 @@ const ProfileView = ({
       });
     } catch (err) {
       console.error('챌린지 보상 오류:', err);
-      if (setError) setError('보상 받기에 실패했습니다.');
+      if (setError) setError(err.message === 'MONTH_CHANGED'
+        ? '달이 바뀌어 지난달 챌린지 보상은 받을 수 없어요.'
+        : '보상 받기에 실패했습니다. 잠시 후 다시 시도해주세요.');
     } finally {
       setIsClaiming(false);
     }
@@ -223,8 +234,12 @@ const ProfileView = ({
               />
             </div>
             <div className="flex justify-between items-center text-[10px] text-slate-400 dark:text-slate-500">
-              <span>{t?.next_level || "다음 레벨까지"} <span className="text-orange-600 font-black">{levelInfo.remainingExp} XP</span></span>
-              <span>{levelInfo.currentExp} XP · {t?.next || "다음"} {levelInfo.remainingExp} XP</span>
+              {levelInfo.level >= 99 ? (
+                <span className="text-orange-600 font-black">{t?.max_level || 'MAX'}</span>
+              ) : (
+                <span>{t?.next_level || "다음 레벨까지"} <span className="text-orange-600 font-black">{levelInfo.remainingExp} XP</span></span>
+              )}
+              <span>누적 {(userProfile?.xp ?? 0).toLocaleString()} XP</span>
             </div>
           </div>
         )}
@@ -297,8 +312,8 @@ const ProfileView = ({
 
           {/* 저장 버튼 */}
           <button
-            onClick={saveProfile}
-            disabled={!tempNickname.trim()}
+            onClick={handleSave}
+            disabled={!tempNickname.trim() || isSaving}
             className={`w-full py-3 rounded-xl font-black text-sm transition-all flex items-center justify-center gap-2 ${
               !tempNickname.trim()
                 ? 'bg-slate-300 dark:bg-slate-600 text-slate-500 dark:text-slate-400 cursor-not-allowed'
@@ -332,17 +347,20 @@ const ProfileView = ({
                     onClick={() => onAuthorClick?.(authorId)}
                     className="flex items-center gap-2 min-w-0 flex-1 text-left hover:opacity-70 transition-opacity active:scale-[0.98]"
                   >
-                    {info.profileImageUrl ? (
-                      <img src={info.profileImageUrl} alt="" className="w-8 h-8 rounded-full object-cover shrink-0" />
+                    {(authorProfiles[authorId]?.profileImageUrl || info.profileImageUrl) ? (
+                      <img src={authorProfiles[authorId]?.profileImageUrl || info.profileImageUrl} alt="" className="w-8 h-8 rounded-full object-cover shrink-0" />
                     ) : (
-                      <div className="w-8 h-8 rounded-full bg-orange-100 flex items-center justify-center shrink-0 text-sm">📖</div>
+                      <div className="w-8 h-8 rounded-full bg-orange-100 dark:bg-orange-900/40 flex items-center justify-center shrink-0 text-sm">📖</div>
                     )}
                     <span className="text-sm font-bold text-slate-700 dark:text-slate-200 truncate">
-                      {info.nickname || '익명'}
+                      {authorProfiles[authorId]?.nickname || info.nickname || '익명'}
                     </span>
                   </button>
                   <button
-                    onClick={() => unfollowAuthor && unfollowAuthor(authorId)}
+                    onClick={() => {
+                      const name = authorProfiles[authorId]?.nickname || info.nickname || '이 작가';
+                      if (unfollowAuthor && confirm(`${name}님을 언팔로우할까요?`)) unfollowAuthor(authorId);
+                    }}
                     className="shrink-0 text-xs text-slate-400 hover:text-red-400 bg-slate-100 dark:bg-slate-700 hover:bg-red-50 dark:hover:bg-red-950 px-3 py-1.5 rounded-full font-bold transition-colors"
                   >
                     언팔로우
@@ -402,7 +420,7 @@ const ProfileView = ({
                           "{h.text}"
                         </p>
                         <button
-                          onClick={() => deleteHighlight?.(h.id)}
+                          onClick={() => { if (confirm('이 하이라이트를 삭제할까요?')) deleteHighlight?.(h.id); }}
                           className="text-[10px] text-red-400 hover:text-red-600 font-bold"
                         >
                           삭제
@@ -450,8 +468,13 @@ const ProfileView = ({
               <div>
                 <p className="text-xs font-bold text-slate-500 dark:text-slate-400 mb-2">{t.reading_stats_inprogress || '읽는 중'}</p>
                 <div className="space-y-1.5">
-                  {readingStats.recentBooks.slice(0, 3).map((b) => (
+                  {readingStats.recentBooks
+                    .map((b) => ({ ...b, title: books.find((bk) => bk.id === b.bookId)?.title }))
+                    .filter((b) => b.title) // 삭제된 책은 제외
+                    .slice(0, 3)
+                    .map((b) => (
                     <div key={b.bookId} className="flex items-center gap-2">
+                      <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300 truncate w-24 shrink-0">{b.title}</span>
                       <div className="flex-1 bg-slate-100 dark:bg-slate-700 rounded-full h-2 overflow-hidden">
                         <div className="h-full bg-gradient-to-r from-orange-400 to-pink-500 rounded-full" style={{ width: `${Math.round((b.ratio || 0) * 100)}%` }} />
                       </div>
@@ -554,7 +577,7 @@ const ProfileView = ({
         {userProfile && (() => {
           const unlockedAchievements = userProfile.achievements || [];
           const unlockedIds = new Set(unlockedAchievements.map(a => a.id));
-          const unlockedCount = unlockedAchievements.length;
+          const unlockedCount = unlockedIds.size; // 두 기기에서 동시에 달성해 중복 저장돼도 한 번만 셈
           const totalCount = ACHIEVEMENTS.length;
           return (
             <div className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-100 dark:border-slate-700 shadow-sm overflow-hidden">
@@ -588,6 +611,9 @@ const ProfileView = ({
                         {isUnlocked ? ach.emoji : <Lock className="w-3.5 h-3.5 text-slate-400" />}
                       </div>
                       <div className="text-[9px] font-bold text-slate-700 dark:text-slate-200 leading-tight">{title}</div>
+                      {!isUnlocked && (
+                        <div className="text-[8px] text-slate-500 dark:text-slate-400 leading-tight mt-0.5">{t?.[`ach_${ach.id}_desc`] || ach.desc_ko}</div>
+                      )}
                       {isUnlocked && unlockedEntry?.unlockedAt && (
                         <div className="text-[8px] text-slate-400 mt-0.5">
                           {new Date(unlockedEntry.unlockedAt).toLocaleDateString('ko-KR', { month: 'short', day: 'numeric' })}

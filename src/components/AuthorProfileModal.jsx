@@ -32,6 +32,7 @@ const AuthorProfileModal = ({
   t = {},
 }) => {
   const [profile, setProfile] = useState(null);
+  const [isDeleted, setIsDeleted] = useState(false); // 탈퇴한 작가 (프로필 문서 없음)
   const [isFollowLoading, setIsFollowLoading] = useState(false);
 
   // 해당 작가 프로필 실시간 구독
@@ -39,7 +40,8 @@ const AuthorProfileModal = ({
     if (!targetUserId) return;
     const profileRef = doc(db, 'artifacts', appId, 'users', targetUserId, 'profile', 'info');
     const unsub = onSnapshot(profileRef, (snap) => {
-      if (snap.exists()) setProfile(snap.data());
+      if (snap.exists()) { setProfile(snap.data()); setIsDeleted(false); }
+      else { setProfile(null); setIsDeleted(true); }
     });
     return () => unsub();
   }, [targetUserId]);
@@ -57,7 +59,7 @@ const AuthorProfileModal = ({
     ? authorBooks.filter(b => b.id !== representativeBook.id)
     : authorBooks;
 
-  const nickname = profile?.nickname || (t.author_modal_default_name || '작가');
+  const nickname = isDeleted ? '탈퇴한 작가' : (profile?.nickname || (t.author_modal_default_name || '작가'));
   const bio = profile?.bio || '';
   const profileImageUrl = profile?.profileImageUrl || null;
   const level = getLevelFromXp(profile?.xp ?? 0);
@@ -229,10 +231,23 @@ const AuthorProfileModal = ({
             </div>
           )}
 
-          {/* 로딩 */}
-          {!profile && (
+          {/* 로딩 / 탈퇴한 작가 */}
+          {!profile && !isDeleted && (
             <div className="text-center py-10">
               <div className="w-8 h-8 border-2 border-orange-400 border-t-transparent rounded-full animate-spin mx-auto" />
+            </div>
+          )}
+          {isDeleted && (
+            <div className="text-center py-8 space-y-3">
+              <p className="text-sm font-bold text-slate-500 dark:text-slate-400">탈퇴한 작가예요.</p>
+              {following && (
+                <button
+                  onClick={() => unfollowAuthor(targetUserId)}
+                  className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300"
+                >
+                  팔로잉 목록에서 빼기
+                </button>
+              )}
             </div>
           )}
         </div>

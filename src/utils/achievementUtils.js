@@ -1,5 +1,6 @@
 import { doc, updateDoc, arrayUnion } from 'firebase/firestore';
 import { db } from '../firebase';
+import { getLevelFromXp } from './levelUtils';
 
 const rawAppId = typeof __app_id !== 'undefined' ? __app_id : 'odok-app-default';
 const appId = rawAppId.replace(/\//g, '_');
@@ -117,7 +118,7 @@ export const ACHIEVEMENTS = [
     title_en: 'Level 20',
     desc_ko: '레벨 20에 도달했습니다',
     desc_en: 'Reached level 20',
-    condition: (p) => (p.level || 1) >= 20
+    condition: (p) => getLevelFromXp(p.xp ?? 0) >= 20
   },
 
   // ── 4행: 매우 어렵게 ──────────────────────────────────
@@ -155,7 +156,7 @@ export const ACHIEVEMENTS = [
     title_en: 'Level 50',
     desc_ko: '레벨 50에 도달했습니다',
     desc_en: 'Reached level 50',
-    condition: (p) => (p.level || 1) >= 50
+    condition: (p) => getLevelFromXp(p.xp ?? 0) >= 50
   },
 ];
 
