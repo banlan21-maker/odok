@@ -6,13 +6,12 @@ import { signOut, deleteUser } from 'firebase/auth';
 import { auth, db } from '../firebase';
 import { rolloverChallengeIfNeeded, getChallengeMonthKey, CHALLENGE_START } from '../utils/challengeUtils';
 import { getTodayDateKey } from '../utils/dateUtils';
-import { getLevelFromXp, getGradeInfo, getAttendanceInk, getXpToNextLevel, getLevelProgressPercent, DAILY_WRITE_LIMIT, addInkCapped } from '../utils/levelUtils';
+import { getLevelFromXp, getGradeInfo, getAttendanceInk, getXpToNextLevel, getLevelProgressPercent, DAILY_WRITE_LIMIT, addInkTo } from '../utils/levelUtils';
 import { checkAndUnlockAchievements } from '../utils/achievementUtils';
 
 const rawAppId = typeof __app_id !== 'undefined' ? __app_id : 'odok-app-default';
 const appId = rawAppId.replace(/\//g, '_');
 
-const INK_MAX = 999;
 const INITIAL_INK = 10;
 
 export const useUserProfile = ({ user, setView, setError, viewRef }) => {
@@ -27,11 +26,12 @@ export const useUserProfile = ({ user, setView, setError, viewRef }) => {
   const [lastAttendanceInk, setLastAttendanceInk] = useState(1);
   const [showSaveSuccessModal, setShowSaveSuccessModal] = useState(false);
 
-  const attendanceCheckedRef = useRef(false);
+  // 출석을 확인한 날짜 (true/false가 아니라 날짜로 기억해야 앱을 켠 채 자정을 넘겨도 다음 날 출석이 처리됨)
+  const attendanceCheckedRef = useRef(null);
 
   const checkAttendance = async (profileRef, today) => {
-    if (attendanceCheckedRef.current) return;
-    attendanceCheckedRef.current = true;
+    if (attendanceCheckedRef.current === today) return;
+    attendanceCheckedRef.current = today;
     try {
       await rolloverChallengeIfNeeded(profileRef);
       const challengeMonthKey = getChallengeMonthKey();
@@ -42,7 +42,7 @@ export const useUserProfile = ({ user, setView, setError, viewRef }) => {
         const currentInk = data.ink || 0;
         const level = getLevelFromXp(data.xp ?? 0);
         const attendanceInk = getAttendanceInk(level);
-        const nextInk = addInkCapped(currentInk, attendanceInk);
+        const nextInk = addInkTo(currentInk, attendanceInk);
 
         // attendanceStreak 계산
         let newStreak = 1;
@@ -70,9 +70,27 @@ export const useUserProfile = ({ user, setView, setError, viewRef }) => {
       setShowAttendanceModal(true);
     } catch (e) {
       console.error('출석 체크 오류:', e);
-      attendanceCheckedRef.current = false;
+      attendanceCheckedRef.current = null;
     }
   };
+
+  // 앱을 켠 채 자정을 넘기거나, 백그라운드에서 다음 날 돌아왔을 때 출석 처리
+  useEffect(() => {
+    if (!user) return;
+    const profileRef = doc(db, 'artifacts', appId, 'users', user.uid, 'profile', 'info');
+    const checkIfNewDay = () => {
+      const today = getTodayDateKey();
+      // 오늘 아직 확인 안 했으면 확인 (이미 출석했다면 트랜잭션이 아무것도 하지 않고 오늘 날짜만 기억)
+      if (attendanceCheckedRef.current !== today) checkAttendance(profileRef, today);
+    };
+    const onVisible = () => { if (document.visibilityState === 'visible') checkIfNewDay(); };
+    document.addEventListener('visibilitychange', onVisible);
+    const timer = setInterval(checkIfNewDay, 60 * 1000);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      clearInterval(timer);
+    };
+  }, [user]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 프로필 구독 및 초기화
   useEffect(() => {
@@ -81,7 +99,7 @@ export const useUserProfile = ({ user, setView, setError, viewRef }) => {
       setTempNickname('');
       return;
     }
-    attendanceCheckedRef.current = false;
+    attendanceCheckedRef.current = null;
     const profileRef = doc(db, 'artifacts', appId, 'users', user.uid, 'profile', 'info');
 
     const initProfile = async () => {
@@ -470,7 +488,6 @@ export const useUserProfile = ({ user, setView, setError, viewRef }) => {
     getTodayDateKey,
     appId,
     INITIAL_INK,
-    INK_MAX,
     earnPoints,
     levelInfo: userProfile ? (() => {
       const xp = userProfile.xp ?? 0;

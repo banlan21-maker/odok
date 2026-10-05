@@ -5,7 +5,7 @@
 // - 서버 onBookLiked(functions/index.js)도 같은 규칙으로 전환한다. 규칙을 바꾸면 두 곳을 함께 바꿀 것.
 import { runTransaction } from 'firebase/firestore';
 import { db } from '../firebase';
-import { addInkCapped } from './levelUtils';
+import { addInkTo } from './levelUtils';
 
 export const CHALLENGE_START = '2026_04';
 // 월말 자동 결산 대상: 완독 챌린지 (수동으로 받지 않았으면 자동 지급)
@@ -48,7 +48,7 @@ export const rolloverChallengeIfNeeded = async (profileRef) => {
       // 완독 챌린지를 이미 손으로 받았으면 중복 지급하지 않음
       const alreadyClaimed = !!d.challenge_claimed_map?.reads || d.challenge_claimed === true;
       const rewarded = success && !alreadyClaimed;
-      if (rewarded) update.ink = addInkCapped(d.ink, SETTLE_REWARD);
+      if (rewarded) update.ink = addInkTo(d.ink, SETTLE_REWARD);
       result = { monthKey: prev, reads, goal: SETTLE_GOAL, result: success ? 'success' : 'fail', rewarded, seen: false };
       update.challenge_settled_month = prev;
       update.challenge_last_result = result;

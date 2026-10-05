@@ -11,6 +11,7 @@ import { isKeywordRefreshFree, getLevelFromXp } from '../utils/levelUtils';
 import { showRewardVideoAd } from '../utils/admobService';
 import { BOOK_FONTS } from '../utils/fontOptions';
 import OXQuizGame from './OXQuizGame';
+import { formatInk } from '../utils/numberFormat';
 
 // 비문학 키워드 은행
 const ESSAY_KEYWORDS = [
@@ -1137,7 +1138,7 @@ const WriteView = ({ user, userProfile, t, onBookGenerated, slotStatus, setView,
               {t?.generating_title || "집필 중입니다..."}
             </p>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              {t?.generating_desc || "책 생성에는 약 2~3분이 소요될 수 있어요."}
+              {t?.generating_desc || "책 생성에는 보통 1~3분이 걸려요."}
             </p>
             {generationProgress && generationProgress.stepName && generationProgress.totalSteps > 0 && (
               <div className="space-y-1.5">
@@ -1415,7 +1416,7 @@ const WriteView = ({ user, userProfile, t, onBookGenerated, slotStatus, setView,
               : <>🪄 동화책 만들기 (잉크 50)</>}
           </button>
           <p className="text-[11px] text-center text-slate-400 dark:text-slate-500">
-            보유 잉크 {userProfile?.ink ?? 0}개 · {fairyAge === 'lower' ? '약 1,500~2,500자' : '약 800~1,200자'} · 만든 동화는 보관함에서 볼 수 있어요
+            보유 잉크 {formatInk(userProfile?.ink)}개 · {fairyAge === 'lower' ? '약 1,500~2,500자' : '약 800~1,200자'} · 만든 동화는 보관함에서 볼 수 있어요
           </p>
         </div>
       ) : (

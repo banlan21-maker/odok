@@ -3,6 +3,7 @@ import React, { useState } from 'react';
 import { Droplets, Minus, Plus, X, CheckCircle, Video } from 'lucide-react';
 import { STORE_ITEMS } from '../hooks/useInventory';
 import { showRewardVideoAd } from '../utils/admobService';
+import { formatInk } from '../utils/numberFormat';
 
 const StoreView = ({ userProfile, purchaseItem, isPurchasing, getItemQuantity, onGiftItem, addInk, t = {} }) => {
   const [selectedItem, setSelectedItem] = useState(null);
@@ -240,7 +241,7 @@ const StoreView = ({ userProfile, purchaseItem, isPurchasing, getItemQuantity, o
                     <span className={`text-base font-black ${canAfford ? 'text-blue-600 dark:text-blue-400' : 'text-red-500'}`}>
                       {totalCost}{t.store_total_unit ?? '개'}
                     </span>
-                    <span className="text-xs text-slate-400">{(t.store_cur_owned || '(보유 {count}개)').replace('{count}', currentInk)}</span>
+                    <span className="text-xs text-slate-400">{(t.store_cur_owned || '(보유 {count}개)').replace('{count}', formatInk(currentInk))}</span>
                   </div>
                 </div>
 

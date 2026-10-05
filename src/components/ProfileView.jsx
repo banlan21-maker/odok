@@ -6,7 +6,7 @@ import { showRewardVideoAd } from '../utils/admobService';
 import { doc, updateDoc, serverTimestamp, runTransaction } from 'firebase/firestore';
 import { db, storage } from '../firebase';
 import { ACHIEVEMENTS } from '../utils/achievementUtils';
-import { addInkCapped } from '../utils/levelUtils';
+import { addInkTo } from '../utils/levelUtils';
 
 const ProfileView = ({
   user,
@@ -80,7 +80,7 @@ const ProfileView = ({
         if (data.challenge_claimed_map?.[challenge.id]) return; // 이미 수령
         tx.update(profileRef, {
           [`challenge_claimed_map.${challenge.id}`]: true,
-          ink: addInkCapped(data.ink, challenge.reward),
+          ink: addInkTo(data.ink, challenge.reward),
         });
       });
     } catch (err) {

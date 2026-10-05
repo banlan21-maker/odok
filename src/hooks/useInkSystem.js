@@ -4,7 +4,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '../firebase';
 import { showRewardVideoAd } from '../utils/admobService';
-import { getLevelFromXp, getXpPerInk, getLevelUpInkBonus, getReadInkCost, addInkCapped } from '../utils/levelUtils';
+import { getLevelFromXp, getXpPerInk, getLevelUpInkBonus, getReadInkCost, addInkTo } from '../utils/levelUtils';
 import { rolloverChallengeIfNeeded } from '../utils/challengeUtils';
 
 const rawAppId = typeof __app_id !== 'undefined' ? __app_id : 'odok-app-default';
@@ -61,7 +61,7 @@ export const useInkSystem = ({ user, userProfile, setView, setError, setSelected
         const nextLevel = getLevelFromXp(newXp);
         const levelUpBonus = nextLevel > oldLevel ? getLevelUpInkBonus() : 0;
         tx.update(profileRef, {
-          ink: addInkCapped(currentInk - amount, levelUpBonus),
+          ink: addInkTo(currentInk - amount, levelUpBonus),
           xp: newXp,
           total_ink_spent: (data.total_ink_spent || 0) + amount,
           level: nextLevel,
@@ -115,7 +115,7 @@ export const useInkSystem = ({ user, userProfile, setView, setError, setSelected
       await runTransaction(db, async (tx) => {
         const snap = await tx.get(profileRef);
         if (!snap.exists()) throw new Error('NO_PROFILE');
-        tx.update(profileRef, { ink: addInkCapped(snap.data().ink, amount) });
+        tx.update(profileRef, { ink: addInkTo(snap.data().ink, amount) });
       });
       return true;
     } catch (err) {

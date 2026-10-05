@@ -6,6 +6,7 @@ import { generatePremiumCover } from '../utils/aiCoverService';
 import OXQuizGame from './OXQuizGame';
 import { showRewardVideoAd } from '../utils/admobService';
 import { hasPremiumCover } from '../utils/bookCovers';
+import { formatInk } from '../utils/numberFormat';
 
 const COVER_INK_COST = 50;
 
@@ -280,7 +281,7 @@ const PremiumCoverModal = ({
             </div>
             <div className="shrink-0 text-right">
               <p className="text-sm font-black text-orange-500">💧 50</p>
-              <p className="text-[10px] text-slate-400">보유: {currentInk}</p>
+              <p className="text-[10px] text-slate-400">보유: {formatInk(currentInk)}</p>
             </div>
           </button>
 

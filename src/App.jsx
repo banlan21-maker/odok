@@ -25,6 +25,7 @@ import { App as CapApp } from '@capacitor/app';
 
 // Components — 초기 로딩 필수
 import HomeView from './components/HomeView';
+import { formatInk } from './utils/numberFormat';
 
 // Components — Lazy (조건부 렌더링, 코드 스플리팅)
 const GenreSelectView = lazy(() => import('./components/GenreSelectView'));
@@ -413,7 +414,7 @@ const App = () => {
                 </div>
                 <div className="flex items-center gap-1 bg-sky-50 dark:bg-sky-950/30 px-2 py-1 rounded-lg">
                   <span className="text-xs">💧</span>
-                  <span className="text-xs font-black text-sky-600 dark:text-sky-400">{userProfile.ink || 0}</span>
+                  <span className="text-xs font-black text-sky-600 dark:text-sky-400">{formatInk(userProfile.ink)}</span>
                 </div>
                 {/* 소식함 버튼 */}
                 <button
@@ -461,18 +462,20 @@ const App = () => {
                   <section>
                     <h4 className="font-bold text-slate-800 dark:text-slate-100 mb-1">{t.help_section_write}</h4>
                     <ul className="list-disc list-inside space-y-1 text-xs text-slate-600 dark:text-slate-400">
-                      <li><strong>1일 2회 집필:</strong> 매일 최대 2번 글을 쓸 수 있습니다. (첫 번째 무료, 두 번째는 잉크 소모·레벨에 따라 3~5개)</li>
+                      <li><strong>1일 2회 집필:</strong> 매일 최대 2번 쓸 수 있어요. 첫 번째는 무료, 두 번째는 광고를 보면 무료로 쓸 수 있어요.</li>
                       <li><strong>선착순 발행:</strong> 장르별로 <strong>하루에 단 한 권</strong>만 발행됩니다. 서둘러 집필해보세요!</li>
-                      <li><strong>광고 찬스:</strong> 광고를 보면 잉크 없이 무료로 한 번 더 집필할 수 있습니다.</li>
+                      <li><strong>집필 시간:</strong> 책 한 권은 보통 1~3분이면 완성돼요.</li>
+                      <li><strong>익명 집필:</strong> 다른 사람에게만 익명이고, 내 서재·아이템에서는 내 책으로 그대로 쓸 수 있어요.</li>
                     </ul>
                   </section>
 
                   <section>
                     <h4 className="font-bold text-slate-800 dark:text-slate-100 mb-1">{t.help_section_ink}</h4>
                     <ul className="list-disc list-inside space-y-1 text-xs text-slate-600 dark:text-slate-400">
-                      <li><strong>획득:</strong> 출석(1개), 레벨업 보너스, 월간 챌린지 달성(10개), 광고 시청.</li>
-                      <li><strong>사용:</strong> 책 읽기(1~2개), 추가 집필, 키워드 변경, 작가 후원, 문방구 아이템 구매.</li>
-                      <li><strong>XP:</strong> 잉크 1개 사용 시 10XP 적립 → 레벨업.</li>
+                      <li><strong>획득:</strong> 출석(하루 1개), 광고 시청(10개), 레벨업 보너스(5개), 월간 챌린지 달성(3~10개), 선물 받기.</li>
+                      <li><strong>사용:</strong> 책 읽기(2개, Lv.41부터 1개·한 번 연 책은 24시간 무료), 키워드 변경(1개, Lv.21부터 무료), 동화책(50개), AI 표지(50개 또는 광고), AI 평론(2개), 작가 후원, 문방구 아이템 구매, 선물하기.</li>
+                      <li><strong>XP:</strong> 책 읽기·키워드 변경·동화책·AI 표지·작가 후원에 잉크를 쓰면 1개당 10XP가 쌓여요.</li>
+                      <li><strong>보유 한도:</strong> 잉크는 제한 없이 모을 수 있어요. 1,000개부터는 1.2k처럼 줄여서 보여드려요.</li>
                     </ul>
                   </section>
 
@@ -481,7 +484,7 @@ const App = () => {
                     <p className="text-xs mb-1 text-slate-500 dark:text-slate-400">잉크 사용 시 XP 적립 → 레벨 상승 → 칭호·아이콘이 책 표지 등에 표시됩니다.</p>
                     <ul className="list-disc list-inside space-y-1 text-xs text-slate-600 dark:text-slate-400">
                       <li>🌱 새싹 → ✏️ 작가 → 🪶 숙련 작가 → 🖊️ 베스트 작가 → ✒️ 스타 작가 → 🖋️ 거장 → 🌈 마스터</li>
-                      <li>레벨이 오를수록 읽기/집필 비용 할인, 후원 기능 개방.</li>
+                      <li>Lv.11 작가 후원(잉크쏘기) 개방 · Lv.21 키워드 변경 무료 · Lv.41 책 읽기 1잉크로 할인.</li>
                     </ul>
                   </section>
 
@@ -505,7 +508,8 @@ const App = () => {
                       <li>가방(🎒)에서 확성기 아이템 사용 → 홍보할 책 선택 → 홍보 문구 입력.</li>
                       <li>등록 후 <strong>24시간 동안</strong> 홈 화면 상단 캐러셀에 노출됩니다.</li>
                       <li>샤프(✏️) 1개로 AI 책 소개글을 자동 생성할 수 있습니다.</li>
-                      <li>동시에 1개 작품만 홍보 가능 (자리가 꽉 찬 경우 대기).</li>
+                      <li>한 사람당 1개 작품만 홍보할 수 있고, 홈 화면 홍보 자리는 최대 5개예요 (꽉 차면 자리가 날 때까지 대기).</li>
+                      <li>익명으로 쓴 책은 작가가 드러나지 않도록 홍보할 수 없어요.</li>
                     </ul>
                   </section>
 
@@ -522,9 +526,10 @@ const App = () => {
                   <section>
                     <h4 className="font-bold text-slate-800 dark:text-slate-100 mb-1">{t.help_section_challenge}</h4>
                     <ul className="list-disc list-inside space-y-1 text-xs text-slate-600 dark:text-slate-400">
-                      <li>매달 1일 리셋 · <strong>이번 달 5권 완독</strong>이 목표입니다.</li>
-                      <li>완독 버튼(책 뷰어에서 3분 이상 읽은 후 활성화)을 눌러야 카운트됩니다.</li>
-                      <li>달성 시 다음 달 1일 앱 실행 시 <strong>잉크 10개</strong> 자동 지급 + 축하 알림.</li>
+                      <li>매달 1일(한국 시간) 새로 시작해요. 4가지 챌린지가 있어요.</li>
+                      <li>📚 완독 5권(잉크 10개) · ✏️ 집필 5권(5개) · ❤️ 좋아요 10개 받기(3개) · 📅 출석 10일(5개)</li>
+                      <li>완독은 책 뷰어에서 3분 이상 읽은 뒤 완독 버튼을 눌러야 집계되고, 좋아요는 다른 사람이 누른 것만 집계돼요.</li>
+                      <li>달성하면 프로필 탭에서 바로 받을 수 있어요. 완독 챌린지를 깜빡 안 받았다면 다음 달 첫 접속 때 자동으로 지급돼요.</li>
                     </ul>
                   </section>
 

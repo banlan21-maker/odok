@@ -1366,12 +1366,9 @@ exports.generateBookCover = onCall(
   }
 );
 
-// 잉크 상한 — 앱(src/utils/levelUtils.js INK_MAX)과 반드시 같게. 상한을 넘은 잔액은 깎지 않는다.
-const INK_MAX = 999;
-const GIFT_INK_MAX = 9999; // 선물 수령만 예외 상한 (앱은 999를 넘은 잔액을 깎지 않음)
-function addInkCapped(current, amount) {
-  const cur = Number(current) || 0;
-  return Math.max(cur, Math.min(INK_MAX, cur + amount));
+// 잉크 지급 (상한 없음 — 앱 src/utils/levelUtils.js addInkTo와 같은 규칙)
+function addInkTo(current, amount) {
+  return (Number(current) || 0) + amount;
 }
 
 // 월간 챌린지 — 앱 src/utils/challengeUtils.js 와 같은 규칙 (바꾸면 두 곳 함께)
@@ -1398,7 +1395,7 @@ function buildChallengeRollover(data, monthKey) {
     const success = reads >= 5;
     const alreadyClaimed = !!data.challenge_claimed_map?.reads || data.challenge_claimed === true;
     const rewarded = success && !alreadyClaimed;
-    if (rewarded) update.ink = addInkCapped(data.ink, 10);
+    if (rewarded) update.ink = addInkTo(data.ink, 10);
     update.challenge_settled_month = prev;
     update.challenge_last_result = { monthKey: prev, reads, goal: 5, result: success ? "success" : "fail", rewarded, seen: false };
   }
@@ -1723,9 +1720,7 @@ exports.claimMailbox = onCall(
 
         const updates = {};
         if (inkDelta > 0) {
-          // 선물은 보낸 사람이 실제로 쓴 잉크라 일반 상한(999)으로 자르지 않는다 (안전 상한만 9999)
-          const cur = Number(profileData.ink) || 0;
-          updates.ink = Math.max(cur, Math.min(GIFT_INK_MAX, cur + inkDelta));
+          updates.ink = addInkTo(profileData.ink, inkDelta);
         }
         for (const [itemId, qty] of Object.entries(itemDeltas)) {
           const current = profileData.inventory?.[itemId] ?? 0;

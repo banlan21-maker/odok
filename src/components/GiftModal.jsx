@@ -3,6 +3,7 @@ import React, { useState } from 'react';
 import { X, Minus, Plus, Droplets } from 'lucide-react';
 import { httpsCallable } from 'firebase/functions';
 import { functions } from '../firebase';
+import { formatInk } from '../utils/numberFormat';
 
 const rawAppId = typeof __app_id !== 'undefined' ? __app_id : 'odok-app-default';
 const appId = rawAppId.replace(/\//g, '_');
@@ -158,7 +159,7 @@ const GiftModal = ({ item, follows, userProfile, onClose, t = {} }) => {
                   <span className={`text-base font-black ${canAfford ? 'text-blue-600 dark:text-blue-400' : 'text-red-500'}`}>
                     {totalCost}{t.gift_total_unit ?? '개'}
                   </span>
-                  <span className="text-xs text-slate-400">{(t.gift_owned || '보유 {count}개').replace('{count}', currentInk)}</span>
+                  <span className="text-xs text-slate-400">{(t.gift_owned || '보유 {count}개').replace('{count}', formatInk(currentInk))}</span>
                 </div>
               </div>
 

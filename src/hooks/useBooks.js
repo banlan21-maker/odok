@@ -6,7 +6,7 @@ import { db } from '../firebase';
 import { rolloverChallengeIfNeeded, getChallengeMonthKey, CHALLENGE_START } from '../utils/challengeUtils';
 import { startOfDay, startOfWeek, endOfWeek } from 'date-fns';
 import { getTodayDateKey } from '../utils/dateUtils';
-import { getLevelFromXp, getGradeInfo, INK_MAX, DAILY_WRITE_LIMIT, DAILY_FREE_WRITES } from '../utils/levelUtils';
+import { getLevelFromXp, getGradeInfo, DAILY_WRITE_LIMIT, DAILY_FREE_WRITES } from '../utils/levelUtils';
 
 const rawAppId = typeof __app_id !== 'undefined' ? __app_id : 'odok-app-default';
 const appId = rawAppId.replace(/\//g, '_');
