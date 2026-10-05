@@ -17,7 +17,7 @@ const getStyles = (t) => [
   { id: 'cyber',      emoji: '🤖', name: t.rainbow_style_cyber      || '사이버네틱',    desc: t.rainbow_style_cyber_desc      || '냉철하고 기술적인 AI 보고서 스타일' },
 ];
 
-const RainbowInkModal = ({ user, books, useItem, onClose, t = {} }) => {
+const RainbowInkModal = ({ user, books, useItem, myAnonymousBookIds = [], onClose, t = {} }) => {
   const [phase, setPhase] = useState('books'); // 'books' | 'style' | 'transforming' | 'done'
   const [selectedBook, setSelectedBook] = useState(null);
   const [selectedStyle, setSelectedStyle] = useState(null);
@@ -26,7 +26,7 @@ const RainbowInkModal = ({ user, books, useItem, onClose, t = {} }) => {
   const paidRef = useRef(false); // 차감 후 저장이 실패해 다시 시도할 때 이중 차감 방지
 
   // 시리즈는 회차 본문이 episodes에 있어 변환 결과가 빈 책이 되므로 제외
-  const myBooks = (books || []).filter(b => b.authorId === user?.uid && !b.isSeries && b.category !== 'series');
+  const myBooks = (books || []).filter(b => (b.authorId === user?.uid || myAnonymousBookIds.includes(b.id)) && !b.isSeries && b.category !== 'series');
   const STYLES = getStyles(t);
 
   const handleTransform = async () => {

@@ -1245,6 +1245,13 @@ exports.analyzeReportAI = onCall(
 // 2) Gemini 이미지 모델 → base64 이미지 생성
 // 3) Firebase Storage 업로드 → cover_url Firestore 업데이트
 // ─────────────────────────────────────────────────────────────────
+// 본인 책 여부: 일반 책은 authorId, 익명책은 authorId가 null이므로 비공개 소유 기록(my_anonymous_books)으로 확인
+async function ownsBook(safeAppId, uid, bookId, book) {
+  if (book?.authorId && book.authorId === uid) return true;
+  const anonSnap = await adminDb.doc(`artifacts/${safeAppId}/users/${uid}/my_anonymous_books/${bookId}`).get();
+  return anonSnap.exists;
+}
+
 // 표지 이미지 모델 (정식 출시 모델 우선, 2.5는 최종 폴백 — 2026-10 실측 확인)
 const COVER_IMAGE_MODELS = [
   "gemini-3.1-flash-image",
@@ -1330,12 +1337,8 @@ exports.generateBookCover = onCall(
     const bookRef = adminDb.collection("artifacts").doc(safeAppId).collection("books").doc(bookId);
     const bookSnap = await bookRef.get();
     if (!bookSnap.exists) throw new HttpsError("not-found", "책을 찾을 수 없습니다.");
-    if (bookSnap.data().authorId !== userId) {
-      // 익명책은 authorId가 null — 소유 기록(my_anonymous_books)으로 확인
-      const anonSnap = await adminDb.doc(`artifacts/${safeAppId}/users/${userId}/my_anonymous_books/${bookId}`).get();
-      if (!anonSnap.exists) {
-        throw new HttpsError("permission-denied", "본인의 책만 표지를 만들 수 있습니다.");
-      }
+    if (!(await ownsBook(safeAppId, userId, bookId, bookSnap.data()))) {
+      throw new HttpsError("permission-denied", "본인의 책만 표지를 만들 수 있습니다.");
     }
 
     const { imageBase64, imageMimeType } = await generateCoverImage(bookTitle, contentSnippet, "generateBookCover");
@@ -1405,7 +1408,7 @@ exports.regenerateCover = onCall(
     if (!bookSnap.exists) throw new HttpsError("not-found", "책을 찾을 수 없습니다.");
 
     const book = bookSnap.data();
-    if (book.authorId !== userId) {
+    if (!(await ownsBook(safeAppId, userId, bookId, book))) {
       throw new HttpsError("permission-denied", "본인의 책만 수정할 수 있습니다.");
     }
 
@@ -1944,7 +1947,7 @@ exports.generateBookSummary = onCall({ region: REGION, maxInstances: 10, timeout
   if (!bookSnap.exists) throw new HttpsError("not-found", "책을 찾을 수 없습니다.");
 
   const book = bookSnap.data();
-  if (book.authorId !== uid) throw new HttpsError("permission-denied", "내 작품만 소개글을 생성할 수 있습니다.");
+  if (!(await ownsBook(safeAppId, uid, bookId, book))) throw new HttpsError("permission-denied", "내 작품만 소개글을 생성할 수 있습니다.");
 
   const title = book.title || '제목 없음';
   const genre = book.genre || '';

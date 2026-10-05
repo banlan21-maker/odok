@@ -20,7 +20,7 @@ const getEndingStyles = (t) => [
 // 저장 전 미리보기 생성 횟수 상한 (무료 미리보기 남용 방지)
 const MAX_PREVIEW_GENERATIONS = 3;
 
-const MagicEraserModal = ({ user, books, useItem, onClose, t = {} }) => {
+const MagicEraserModal = ({ user, books, useItem, myAnonymousBookIds = [], onClose, t = {} }) => {
   const [phase, setPhase] = useState('books'); // 'books' | 'style' | 'generating' | 'preview' | 'done'
   const [selectedBook, setSelectedBook] = useState(null);
   const [selectedStyle, setSelectedStyle] = useState(null);
@@ -33,7 +33,7 @@ const MagicEraserModal = ({ user, books, useItem, onClose, t = {} }) => {
   // 결말 교체는 파트(발단~결말)가 나뉜 단편 소설만 가능.
   // 시리즈(회차는 episodes에 있음)·비소설·파트 없는 책(동화 등)은 본문 손실·빈 책 위험이 있어 제외.
   const myBooks = (books || []).filter(b =>
-    b.authorId === user?.uid &&
+    (b.authorId === user?.uid || myAnonymousBookIds.includes(b.id)) &&
     !b.isSeries && b.category !== 'series' &&
     ['webnovel', 'novel'].includes(b.category) &&
     (b.steps?.length || 0) >= 2

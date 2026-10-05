@@ -10,14 +10,14 @@ import { formatGenreTag } from '../utils/formatGenre';
 const rawAppId = typeof __app_id !== 'undefined' ? __app_id : 'odok-app-default';
 const appId = rawAppId.replace(/\//g, '_');
 
-const BookPreviewModal = ({ book, user, userProfile, useItem, onRead, onClose, onGoToStore, authorProfiles = {}, t = {} }) => {
+const BookPreviewModal = ({ book, user, userProfile, useItem, myAnonymousBookIds = [], onRead, onClose, onGoToStore, authorProfiles = {}, t = {} }) => {
   const [phase, setPhase] = useState('view'); // 'view' | 'generating' | 'done'
   const [summary, setSummary] = useState(book.book_summary || null);
   const [summaryType, setSummaryType] = useState(book.summary_type || 'NONE');
   const [error, setError] = useState(null);
 
   const sharpCount = userProfile?.inventory?.sharp ?? 0;
-  const isMyBook = book.authorId === user?.uid;
+  const isMyBook = book.authorId === user?.uid || myAnonymousBookIds.includes(book.id); // 익명으로 쓴 책도 내 책
   const isPremium = summaryType === 'PREMIUM';
 
   const handleGenerateSummary = async (type) => {

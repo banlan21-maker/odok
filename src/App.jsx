@@ -379,7 +379,7 @@ const App = () => {
             {(view === 'write' || view === 'library' || view === 'archive' || view === 'profile' || view === 'book_detail') ? (
               <button onClick={() => {
                 if (view === 'book_detail') {
-                  const isMyBook = selectedBook?.authorId === user?.uid;
+                  const isMyBook = selectedBook?.authorId === user?.uid || myAnonymousBookIds.includes(selectedBook?.id);
                   setSelectedBook(null);
                   setView(isMyBook ? 'archive' : 'library');
                   setLastReadRefresh(prev => prev + 1);
@@ -813,7 +813,7 @@ const App = () => {
                   useItem={useItem}
                   myAnonymousBookIds={myAnonymousBookIds}
                   onClose={() => {
-                    const isMyBook = selectedBook.authorId === user?.uid;
+                    const isMyBook = selectedBook.authorId === user?.uid || myAnonymousBookIds.includes(selectedBook.id);
                     setSelectedBook(null);
                     setView(isMyBook ? 'archive' : 'library');
                     setLastReadRefresh(prev => prev + 1);
@@ -917,6 +917,7 @@ const App = () => {
             user={user}
             books={books}
             useItem={useItem}
+            myAnonymousBookIds={myAnonymousBookIds}
             t={t}
             onClose={() => setShowRainbowInkModal(false)}
           />
@@ -927,6 +928,7 @@ const App = () => {
             user={user}
             books={books}
             useItem={useItem}
+            myAnonymousBookIds={myAnonymousBookIds}
             t={t}
             onClose={() => setShowMagicEraserModal(false)}
           />
@@ -937,6 +939,7 @@ const App = () => {
             user={user}
             books={books}
             useItem={useItem}
+            myAnonymousBookIds={myAnonymousBookIds}
             t={t}
             onClose={() => setShowGoldenPenModal(false)}
           />
@@ -948,6 +951,7 @@ const App = () => {
             userProfile={userProfile}
             books={books}
             useItem={useItem}
+            myAnonymousBookIds={myAnonymousBookIds}
             t={t}
             onClose={() => setShowPaintbrushModal(false)}
           />
@@ -1022,6 +1026,7 @@ const App = () => {
             user={user}
             userProfile={userProfile}
             useItem={useItem}
+            myAnonymousBookIds={myAnonymousBookIds}
             authorProfiles={authorProfiles}
             t={t}
             onRead={(book) => { setPreviewBook(null); handleBookClick(book); }}

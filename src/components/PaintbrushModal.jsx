@@ -21,7 +21,7 @@ const PAINT_STROKES = [
 // 저장 전 미리보기 생성 횟수 상한 (무료 이미지 생성 남용 방지)
 const MAX_PREVIEW_GENERATIONS = 3;
 
-const PaintbrushModal = ({ user, userProfile, books, useItem, onClose, t = {} }) => {
+const PaintbrushModal = ({ user, userProfile, books, useItem, myAnonymousBookIds = [], onClose, t = {} }) => {
   const [phase, setPhase] = useState('books'); // 'books' | 'generating' | 'preview' | 'confirming' | 'done'
   const [selectedBook, setSelectedBook] = useState(null);
   const [previewUrl, setPreviewUrl] = useState(null);
@@ -29,7 +29,8 @@ const PaintbrushModal = ({ user, userProfile, books, useItem, onClose, t = {} })
   const [genCount, setGenCount] = useState(0);
   const paidRef = useRef(false); // 차감 후 표지 저장이 실패해 다시 저장할 때 이중 차감 방지
 
-  const myBooks = (books || []).filter(b => b.authorId === user?.uid);
+  // 익명으로 쓴 책도 내 책 (공개 문서엔 authorId가 없어 비공개 소유 기록으로 판별)
+  const myBooks = (books || []).filter(b => (b.authorId === user?.uid || myAnonymousBookIds.includes(b.id)));
   const authorNickname = userProfile?.nickname || t.paintbrush_default_author || '작가';
 
   const handleGenerate = async (book = selectedBook) => {

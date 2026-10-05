@@ -33,7 +33,7 @@ const getFeatures = (t) => [
 // 저장 전 미리보기 생성 횟수 상한 (무료 미리보기 남용 방지)
 const MAX_PREVIEW_GENERATIONS = 3;
 
-const GoldenPenModal = ({ user, books, useItem, onClose, t = {} }) => {
+const GoldenPenModal = ({ user, books, useItem, myAnonymousBookIds = [], onClose, t = {} }) => {
   const [phase, setPhase] = useState('books'); // 'books' | 'feature' | 'processing' | 'preview' | 'done'
   const [selectedBook, setSelectedBook] = useState(null);
   const [selectedFeature, setSelectedFeature] = useState(null);
@@ -45,7 +45,7 @@ const GoldenPenModal = ({ user, books, useItem, onClose, t = {} }) => {
   const paidRef = useRef(false); // 차감 후 저장이 실패해 다시 저장할 때 이중 차감 방지
 
   // 시리즈는 회차 본문이 episodes에 있어 변환 결과가 빈 책이 되므로 제외
-  const myBooks = (books || []).filter(b => b.authorId === user?.uid && !b.isSeries && b.category !== 'series');
+  const myBooks = (books || []).filter(b => (b.authorId === user?.uid || myAnonymousBookIds.includes(b.id)) && !b.isSeries && b.category !== 'series');
   const FEATURES = getFeatures(t);
 
   const handleEnhance = async (feature = selectedFeature) => {
