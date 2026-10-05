@@ -1142,12 +1142,14 @@ const WriteView = ({ user, userProfile, t, onBookGenerated, slotStatus, setView,
             {generationProgress && generationProgress.stepName && generationProgress.totalSteps > 0 && (
               <div className="space-y-1.5">
                 <p className="text-xs font-black text-orange-500">
-                  {generationProgress.stepName} 작성 중... ({generationProgress.stepIndex}/{generationProgress.totalSteps})
+                  {generationProgress.stepIndex > 0
+                    ? `${generationProgress.stepName} 작성 중... (${generationProgress.stepIndex}/${generationProgress.totalSteps})`
+                    : `${generationProgress.stepName} 중...`}
                 </p>
                 <div className="w-full bg-slate-200 dark:bg-slate-700 rounded-full h-1.5">
                   <div
                     className="bg-orange-500 h-1.5 rounded-full transition-all duration-500"
-                    style={{ width: `${(generationProgress.stepIndex / generationProgress.totalSteps) * 100}%` }}
+                    style={{ width: `${(Math.max(generationProgress.stepIndex - 1, 0) / generationProgress.totalSteps) * 100 + 5}%` }}
                   />
                 </div>
               </div>

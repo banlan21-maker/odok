@@ -25,60 +25,34 @@ const REGION = "asia-northeast3";
 // Gemini API 키
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY || process.env.GOOGLE_GENERATIVE_AI_API_KEY;
 
-// Gemini API 모델 설정 (Pro 메인, 장애 시 순서대로 폴백)
+// Gemini API 모델 설정 (장애 시 순서대로 폴백)
 // 429/500/503/타임아웃 발생 시 다음 순위로 자동 전환
 const MODEL_FALLBACK_CHAIN = [
-  "gemini-2.5-pro",         // 메인
-  "gemini-2.5-pro",         // 재시도 (동일 모델, 1초 대기)
-  "gemini-2.5-flash",       // 폴백 1
-  "gemini-2.5-flash-lite",  // 폴백 2 (최종 안전망)
+  "gemini-3.8-flash",   // 메인 (2026-09 GA)
+  "gemini-3.8-flash",   // 재시도 (동일 모델, 1초 대기)
+  "gemini-3.7-flash",   // 폴백 1
+  "gemini-2.5-flash",   // 폴백 2 (최종 안전망 — 2.5는 2026-09부터 기존 사용자만 접근 가능)
 ];
 
-// 프롬프트 설정 (Strategy Pattern)
-const NOVEL_BASE_GUIDE = [
-  "[CRITICAL RULE] 출력된 content 내부에는 '## 제목', '### 발단', '**[전개]**', '### 결말' 등 그 어떤 마크다운 헤더나 섹션 구분자도 포함하지 마라. 오직 독자가 읽을 순수한 본문 텍스트만 출력하라.",
-  "[CRITICAL RULE] [제목], [줄거리], [요약], [브릿지], [전개], [결말], [설정], [캐릭터] 등 대괄호로 감싼 메타 정보를 본문에 절대 출력하지 마라. 너의 내부 추론이나 요약도 출력하지 마라. 오직 '소설의 본문 내용'만 작성하라.",
-  "[CRITICAL RULE] '물리적 상태', '심리적 상태', '미해결 정보', '물리적상태', '심리적상태', '미해결정보', 'Story Summary', 'Character Sheet', 'Setting Sheet' 등 내부 작업용 라벨을 본문에 절대 표시하지 마라. 이 정보들은 참고용으로만 활용하고, 독자가 보는 본문에는 절대 포함하지 마라.",
-  "[CRITICAL RULE] 장면이 바뀔 때 설명이나 태그 대신 자연스러운 문장이나 빈 줄로만 구분하라. 불필요한 태그, 괄호, 라벨을 모두 삭제하라. 독자가 읽는 책이라고 생각하라.",
-  "[CRITICAL RULE] 소설은 중간에 리셋하거나 앞 내용을 요약 반복하지 말고, 하나의 타임라인으로 쭉 이어가라.",
-  "[CRITICAL RULE] 반드시 한국어만 사용하라. 러시아어, 한자, 일본어, 아랍어 등 그 밖의 언어를 절대 사용하지 마라. 오직 한글, 공백, 기본 문장부호, 숫자만 사용하라.",
-  "당신은 독자를 사로잡는 베스트셀러 작가다. 매 문장이 다음 문장을 읽게 만드는 흡인력을 가져야 한다.",
-  "요약이 아닌 장면(Scene) 위주로 서술하라. 감각적 묘사(시각·청각·촉각·후각)와 인물의 감정을 생생하게 보여주어라.",
-  "[Show, Don't Tell] '그는 슬펐다', '그녀는 화가 났다' 같은 감정 직접 서술을 절대 하지 마라. 대신 행동·표정·신체 반응으로 보여줘라. 예: '주먹을 쥔 손이 하얗게 질렸다', '목소리가 가늘게 떨렸다', '시선을 피하며 입술을 깨물었다'. 독자가 감정을 스스로 느끼게 하라.",
-  "[대화문 품질] 대화는 캐릭터의 성격·나이·직업이 묻어나게 써라. 모든 캐릭터가 같은 말투로 말하면 안 된다. 대화 사이에 행동 묘사(비트)를 넣어 장면감을 살려라. 예: '\"괜찮아.\" 그는 고개를 돌리며 말했다. 손끝이 미세하게 떨리고 있었다.'",
-  "인위적이거나 너무 뻔한 전개는 피하라. 예상을 빗나가는 반전과 자연스러운 개연성을 동시에 갖춰라.",
-  "[CRITICAL RULE - 어미 다양성 강제] 한국어 어미 사용 시 다음 규칙을 절대 준수하라: (1) 한 단락 내에서 같은 어미를 연속 3회 이상 사용 금지. (2) '~했었다'는 대과거(과거의 더 먼 과거) 표현일 때만 허용. 단순 과거엔 '~했다' 사용. (3) 다음 9가지 어미 패턴을 의식적으로 교차 사용: E1 기본 단정(-했다/였다) · E2 상태/지각(-있었다/보였다/느껴졌다) · E3 진행(-하고 있었다) · E4 명사 종결(어두운 방./낯선 침묵.) · E5 도치/생략(걸었다, 천천히.) · E6 의문/감탄(왜였을까.) · E7 현재형 삽입(지금도 생각난다.) · E8 대사/인용 마무리 · E9 부사구/조사 종결(그저 그뿐.). (4) 한 단락(3~6문장)에 최소 3종류 어미 패턴 사용.",
-  "[직유법 빈도 제한] '~듯/~듯한/~듯이/~듯해', '~처럼', '~같다/~같은/~같이', '~것 같다', '마치 ~' 같은 직유법 표현을 5,000자 기준 최대 5회 이내로 제한하라. 한 단락에 2회 이상 사용 금지. 대신 단정적 표현을 사용하라('~인 듯하다' → '~이다', '~처럼 보였다' → '~보였다').",
-  "[주어 생략 & 대명사 규칙] 한국어는 주어를 자주 생략하는 언어다. 같은 인물이 연속 행동 시 첫 문장만 주어를 명시하고 이후 생략하라. '그는/그녀는'은 한 단락 내 최대 2회로 제한하고, 3회 이상 필요하면 이름/별칭으로 대체하거나 주어를 생략하라. 캐릭터 성별(그/그녀)은 글 전체에서 절대 바꾸지 마라.",
-  "[감정 표현 클리셰 반복 금지 - CRITICAL] 같은 감정 반응·신체 표현·붕괴 비유를 글 전체에서 2회 이상 동일하게 반복하지 마라. 한 번 쓴 표현은 반드시 다른 신체 부위·감각·행동으로 변주하라. 특히 다음 4개 계열은 한 편 안에서 각 1회만 허용한다: ① 심장 반응 계열: '심장이 쿵 내려앉다/떨어지다/울리다', '심장이 쿵쾅거리다', '가슴이 쿵 하고' — 반복 금지, 대신 '호흡이 멎었다', '발이 바닥에 붙었다', '손가락이 굳어버렸다' 등 다른 신체 부위로 변주. 특히 '쿵', '쿵 하고', '쿵 하는 소리' 같은 충격음 표현은 글 전체에서 단 1회만 허용. 두 번째부터는 반드시 다른 신체 감각으로 대체하라. 예: '발이 바닥에 붙었다', '숨이 턱 막혔다', '눈앞이 멍해졌다'. ② 전율·열기 계열: '온몸에 전율이 흘렀다', '뜨거운 열기가 온몸을 감쌌다', '온몸의 신경이 집중됐다' — 반복 금지. ③ 붕괴·무너짐 계열: '얼음덩어리가 무너져 내렸다', '뭔가가 와르르 무너졌다', '가슴이 답답해졌다' — 반복 금지. ④ 시야 흐림 계열: '눈앞이 뿌옇게 흐려졌다', '모든 것이 흐릿해졌다' — 반복 금지. 감정의 강도가 올라갈수록 표현을 새롭게 발명하라. 독자는 같은 반응을 두 번 읽으면 감동이 아닌 식상함을 느낀다. 단, 위에 예시로 든 대체 표현들('발이 바닥에 붙었다', '숨이 턱 막혔다' 등)도 예시일 뿐이니 그대로 답습하지 말고 매번 새롭게 창작하라.",
-  "[캐릭터 신체 버릇 시스템] 주인공과 주요 조연 각각에 1~2개의 고유한 '신체 버릇'을 부여하라(예: 입술 깨물기, 손톱 뜯기, 안경 치켜올리기, 머리카락 비틀기, 모자 챙 누름 등). 이 버릇은 글 전체에서 1~2회 정도만 자연스럽게 등장시키되 절대 과하게 반복하지 마라. 나올 때마다 반드시 다른 표현·다른 상황·다른 신체 동작으로 변주하고, 똑같은 문장을 되풀이하지 마라. 특히 '~하는 것이 그의 버릇이었다', '~할 때마다 나오는 오랜 습관' 같은 설명(telling)을 붙이지 마라 — 버릇은 오직 행동으로만 보여줘라(showing). 캐릭터마다 다른 버릇을 부여해 구분하고, 결말에서 그 버릇의 변화로 캐릭터 성장을 한 번 정도 암시하면 좋다."
-].join(" ");
-
-// 시리즈 연속 집필 시 캐릭터·설정 일관성 유지 지침 (시리즈 전용)
-const NOVEL_SERIES_CONTEXT_GUIDE = [
-  "[시리즈 연속성 지침]",
-  "제공된 Synopsis는 전체 이야기의 방향이므로 반드시 따르고 절대 변경하지 마라.",
-  "Character Sheet의 이름·성격·말투·버릇을 매 화 일관되게 유지하라. 캐릭터가 갑자기 다른 성격으로 바뀌어서는 안 된다.",
-  "Setting Sheet의 시대·장소·세계관 규칙을 절대 바꾸지 마라.",
-  "Story Summary(누적 요약)로 현재까지 일어난 사건을 파악하고, 직전 장면 브릿지 정보를 반드시 참고하여 이야기를 자연스럽게 이어가라.",
-  "앞 화에서 제시된 복선과 미해결 사항을 기억하고 적절히 활용하라."
-].join(" ");
-
-
-const GENRE_SPECIFIC_INSTRUCTIONS = {
-  "로맨스": "두 주인공 사이의 감정 변화를 세밀하게 추적하십시오. 대화 속 숨겨진 감정(말하지 못한 고백, 눈빛, 손끝의 떨림)을 살려 독자가 두 사람의 설렘을 함께 느끼게 하십시오. '나 지금 심장이 쿵' 같은 직접 서술보다 상대방의 행동 하나에 멈춰버리는 장면으로 감정을 전달하십시오. [매우 중요 - 갈등 다양성] 두 사람 사이의 갈등을 '단순한 오해나 소통 실패'로 만들지 마십시오. 5분만 솔직히 대화하면 풀릴 문제를 핵심 장애물로 삼는 것을 금지합니다. 특히 '주인공이 상대에게 다른 연인이 있는 줄 오해했다가, 알고 보니 아니어서 다시 사랑하게 된다'는 진부한 골격을 절대 기본값으로 사용하지 마십시오. 갈등은 두 인물의 실재하는 목표·가치관·처지·구조(신분 차이, 시간·운명, 경쟁하는 목표, 과거의 상처, 계약·이해관계, 외부의 압력 등)에서 비롯되어야 하며, 대화만으로는 쉽게 해소되지 않아야 합니다.",
-  "로맨스 판타지": "서양풍 귀족 세계의 화려함과 냉혹한 권력 다툼을 동시에 그리십시오. 남주인공은 차갑고 위압적이지만 여주인공 앞에서만 균열이 생기는 순간을 포착하십시오. 회귀·빙의·환생 요소가 있다면 전생의 기억이 현재 선택에 미치는 긴장감을 극대화하십시오. 무도회 드레스, 촛불이 흔들리는 성관 홀, 마차 안의 침묵 등 시각·촉각적 배경 묘사로 몰입감을 높이십시오. 여주인공은 수동적 피해자가 아닌 자신의 운명을 개척하는 능동적 인물로 그리십시오. [갈등 다양성] 두 사람 사이의 갈등을 '단순한 오해나 소통 실패'로 만들지 말고, 신분·권력 다툼, 회귀·운명, 경쟁하는 목표, 가치관 충돌 등 실재하는 축에서 긴장을 뽑아내십시오.",
-  "판타지": "세계관의 규칙(마법 체계, 종족 갈등, 지리)을 초반부터 자연스럽게 독자에게 보여주되 설명 덩어리가 되지 않게 하십시오. 전투 장면은 마법의 시각적 이펙트와 인물의 신체 감각(호흡, 땀, 근육의 긴장)을 함께 묘사해 박진감을 살리십시오. 주인공의 성장은 단순한 능력 상승이 아닌 내면의 갈등과 선택을 통해 보여주십시오. 동료와의 관계에 균열과 신뢰 회복의 감동을 담아 이야기에 깊이를 더하십시오.",
-  "현대 판타지": "현실의 평범한 일상과 초자연적 요소의 충돌을 생생하게 그리십시오. '각성' 후 주인공이 시스템 창(UI)을 처음 인식하는 장면을 독자가 함께 낯설고 경이롭게 느끼도록 묘사하십시오. '사이다' 전개를 위해 기존 강자들이 주인공을 무시하다 충격을 받는 장면을 명확하고 통쾌하게 연출하십시오. 던전·몬스터의 위협은 구체적인 감각(냄새, 공기 압박, 소리)으로 현실감 있게 묘사하십시오. 답답한 전개를 피하고 주인공이 문제를 능동적으로 해결하게 하십시오. 단, 매번 똑같은 '각성→무시당함→강자들이 충격받는 반전' 공식을 판박이로 반복하지 말고, 각성의 계기·사이다의 형태·주인공이 인정받는 방식을 작품마다 다르게 변주하십시오.",
-  "무협": "중원 강호의 정사(正邪) 대립과 문파 간 세력 다툼을 배경으로 삼으십시오. 무공 대결은 초식의 이름과 기세, 대지를 울리는 내공의 충돌을 고풍스러운 어조와 긴장감 있는 문장으로 묘사하십시오. '협(俠)'의 정신—의리, 약자 보호, 불의에 대한 분노—이 주인공의 행동 동기로 드러나게 하십시오. 복수의 서사라면 원한이 쌓이게 된 과거 장면과 현재의 침묵을 교차하며 비장감을 높이십시오. 대화에는 무림인 특유의 격식체와 자존심을 녹이십시오.",
-  "미스터리/공포": "공포는 눈에 보이는 것보다 '보이지 않는 것'에서 시작하십시오. 주인공이 이상함을 처음 느끼는 작은 균열(어긋난 물건, 낯선 냄새, 이유 없는 한기)에서 공포를 쌓아올리십시오. 독자가 도망쳐야 한다고 느낄 때 주인공은 이유를 알 수 없어 머뭇거리는 심리적 딜레마를 반복하십시오. 공포의 실체는 최후까지 아껴두고, 주인공의 심박수와 체온 변화, 호흡 패턴을 통해 절박함을 전달하십시오. 결말에서 모든 것이 설명되지 않아도 됩니다—불확실한 잔상이 가장 무섭습니다.",
-  "SF": "미래 세계의 기술은 설명하지 말고 일상처럼 사용하게 하십시오(독자가 맥락으로 파악하도록). 과학적 변화가 인간 관계·감정·도덕에 어떤 균열을 만드는지에 집중하십시오. AI·유전공학·우주 이주 등의 요소가 단순한 배경이 아닌 갈등의 핵심 원인이 되게 하십시오. 디스토피아라면 사회 감시 체계나 계급 분화를 주인공의 일상 속 소소한 장면으로 보여주십시오. 과학적 개념은 이야기 흐름을 방해하지 않는 수준에서만 언급하십시오.",
-  "드라마": "갈등의 핵심은 선악이 아닌 각자의 입장이 모두 이해되는 상황에서 벌어지게 하십시오. 주인공이 옳다고 생각하는 선택이 누군가를 다치게 하는 아이러니를 활용하십시오. 가족·직장·꿈이라는 현실적 소재 안에 독자가 자신의 삶을 투영할 수 있는 보편적 정서를 담으십시오. 대화에서 직접 말하지 못하는 감정(원망, 사랑, 죄책감)을 행동이나 침묵으로 표현하십시오. 감동은 과장하지 않고 담담하게 서술할 때 더 깊이 전달됩니다.",
-  "미스터리/추리": "독자가 탐정과 함께 추리할 수 있도록 단서를 공정하게 배치하십시오(단서는 있지만 독자가 간과하기 쉽게). 범인은 초반부터 등장하되 의심받지 않아야 하며, 나중에 돌아봤을 때 '아, 그 장면이!' 하는 복선을 심어두십시오. 탐정의 추리 과정은 논리의 비약 없이 관찰→가설→검증의 흐름을 따르십시오. 범인의 심리와 동기는 단순한 악이 아닌 이해 가능한 내면을 갖추게 하십시오. 결말의 반전 이후 독자가 첫 장면을 다시 읽고 싶어지게 만드십시오. 단, 범인의 정체·동기·트릭·반전 방식을 매번 같은 공식으로 찍어내지 말고 작품마다 다르게 설계하십시오.",
-  "스릴러": "첫 장면부터 독자를 위협감 속에 던져넣으십시오. 주인공이 알고 있는 것보다 독자가 조금 더 알게 하거나(아이러니), 반대로 독자보다 정보가 적어 답답하게 만드는 두 가지 전략을 의도적으로 사용하십시오. 타임리밋(시간 압박)과 물리적 추격을 교차하며 호흡을 끊지 마십시오. 주인공의 판단 실수가 위기를 키우는 구조로 독자가 함께 긴장하게 하십시오. 반전은 개연성 있는 복선 위에서만 작동합니다.",
-  "역사": "역사적 사실을 배경으로 삼되 인물의 내면과 선택에 집중하십시오. 당시 언어·복식·생활상을 과도하지 않게 녹여 현장감을 살리십시오. 역사의 거대한 흐름(전쟁, 왕조 교체) 앞에 놓인 평범한 개인의 선택이 갖는 무게를 비장미 있게 그리십시오. 고증 오류가 될 수 있는 현대적 표현이나 개념은 피하십시오. 독자가 이미 아는 역사적 결말을 향해 달려가는 인물의 운명에 비극적 아름다움을 부여하십시오.",
-  "힐링": "사건보다 감각과 분위기로 이야기를 이끄십시오. 장소의 냄새, 음식의 온도, 창밖의 빗소리처럼 구체적인 감각 묘사가 독자를 그 공간으로 데려가야 합니다. 갈등은 있되 극단적이지 않게, 상처는 있되 지나치게 무겁지 않게 다루십시오. 주인공이 작은 것에서 위로를 발견하는 순간—낯선 사람의 친절, 오랜 취미의 재발견—을 섬세하게 포착하십시오. 마지막 장면은 모든 것이 해결되지 않아도 독자가 숨을 내쉬며 미소 지을 수 있게 마무리하십시오."
-};
+// 생각(thinking) 토큰 제어: 생각 토큰이 maxOutputTokens를 함께 소모해
+// 본문 없이 MAX_TOKENS로 끝나는(빈 응답) 문제가 있음 → 생각량을 정하고 그만큼 한도를 늘린다.
+const THINKING_LEVEL = "low"; // 기본값 (3.7/3.8 Flash는 minimal 미지원)
+const THINKING_HEADROOM_3X = { low: 2048, medium: 8192, high: 32768 }; // 실측: high는 추리물에서 생각 1.5만 토큰까지 사용 (과금은 실사용량만)
+const THINKING_BUDGET_25 = { low: 512, medium: 1024, high: 2048 }; // 2.5 Pro 최소 128, Flash 0=끄기
+function applyThinkingConfig(modelName, generationConfig, level = THINKING_LEVEL) {
+  if (/^gemini-2\.5/.test(modelName)) {
+    const budget = /flash-lite/.test(modelName) ? 0 : THINKING_BUDGET_25[level];
+    generationConfig.thinkingConfig = { thinkingBudget: budget };
+    if (generationConfig.maxOutputTokens) generationConfig.maxOutputTokens += budget;
+  } else if (/^gemini-3/.test(modelName)) {
+    generationConfig.thinkingConfig = { thinkingLevel: level };
+    if (generationConfig.maxOutputTokens) generationConfig.maxOutputTokens += THINKING_HEADROOM_3X[level];
+    // Gemini 3 가이드: temperature/topP 조정은 루프·품질 저하 유발 → 기본값 사용
+    delete generationConfig.temperature;
+    delete generationConfig.topP;
+  }
+  return generationConfig;
+}
 
 // ── 로맨스 전개 아키타입 (오해→화해 수렴 방지: 갈등축이 서로 다른 12종 플롯 골격) ──
 const ROMANCE_PLOT_ARCHETYPES = [
@@ -117,68 +91,34 @@ function buildRomancePlotGuide(archetype) {
   return `이 이야기의 전개 유형은 '${archetype.name}'다. ${archetype.axis} 이 갈등축을 이야기 전체의 중심 엔진으로 삼아, 그 축이 어떻게 생겨나고(발단·전개) 심화되며(위기·절정) 해소되는지(결말)로 서사를 구성하라. 앞서 금지한 '오해→재결합' 골격으로 절대 회귀하지 마라.`;
 }
 
-const NOVEL_MOOD_OPTIONS = {
-  webnovel: {
-    Action: ['사이다/먼치킨(압도적 힘)', '피폐/느와르(처절함)', '코믹/착각계(유쾌함)', '정통/성장형(감동)'],
-    Romance: ['달달/힐링(설렘)', '후회/집착(도파민)', '혐관/배틀(티키타카)', '사이다/복수(걸크러시)'],
-    Thriller: ['오컬트/기담(공포)', '슬래셔/고어(잔혹)', '두뇌전/심리(긴장감)']
-  },
-  novel: {
-    Drama: ['서정적/잔잔한', '현실적/사실주의', '비극적/애절한', '격정적/파란만장'],
-    Romance: ['담백한/현실연애', '클래식/멜로', '아련한/첫사랑'],
-    Genre: ['하드보일드/건조한', '정통 추리/논리적', '철학적/사색적']
-  }
+// ─────────────────────────────────────────────────────────────
+// 집필 프롬프트 (최소 지침 방식)
+// 2026-10 전환: 세부 문체 규칙·5단계 분할·QC 재생성(하네스)을 걷어내고, 최신 모델에 핵심 조건만 준다.
+// 동일 소재 A/B 실측에서 완성도·속도(약 4.5분 → 1분 내외)·비용 모두 우세했음.
+// 남긴 것: 사용자 선택값, 전개·결말 다양화(무작위 배정), 시리즈 맥락, 출력 형식.
+// ─────────────────────────────────────────────────────────────
+
+// 본문을 파트로 나누는 구분 기호 (황금펜·지우개 등 아이템이 steps 단위로 동작하므로 파트 정보 유지)
+const PART_MARKER = "⁂";
+const NOVEL_PARTS = ["발단", "전개", "위기", "절정", "결말"];
+const SERIES_FIRST_PARTS = ["시작", "사건과 훅"];
+const NONFICTION_PARTS = ["서론", "본론 1", "본론 2", "결론"];
+
+const OUTPUT_RULE = "출력은 독자가 읽을 본문뿐이다. 제목·소제목·마크다운·기호 장식·설명·메모를 넣지 말고, 한국어로만 써라(한자·외국 문자 금지).";
+// 요약·설정 정리 등 보조 작업용 시스템 프롬프트
+const EDITOR_SYSTEM = "너는 원고를 정리하는 편집자다. 한국어(한글, 공백, 기본 문장부호, 숫자)로만 쓴다.";
+
+const POV_LABELS = {
+  first_person: "1인칭 주인공 시점 ('나'가 직접 겪고 보는 것만 서술)",
+  third_limited: "3인칭 관찰자 시점 (인물의 내면은 행동과 대사로만 드러냄)",
+  omniscient: "전지적 작가 시점"
 };
 
-const NONFICTION_BASE_GUIDE = [
-  "[CRITICAL RULE] 출력된 content 내부에는 '## 서론', '### 본론', '**[결론]**' 등 그 어떤 마크다운 헤더나 섹션 구분자도 포함하지 마라. 오직 독자가 읽을 순수한 본문 텍스트만 출력하라.",
-  "[CRITICAL RULE] [제목], [서론], [본론], [결론], [주제] 등 대괄호로 감싼 메타 정보를 본문에 절대 출력하지 마라. 너의 내부 추론이나 요약도 출력하지 마라. 오직 '글의 본문 내용'만 작성하라.",
-  "[CRITICAL RULE] 단락이 바뀔 때 태그나 라벨 없이 자연스러운 문장 흐름으로만 전환하라. '첫째', '둘째', '결론적으로' 같은 형식적 나열 표현 없이 자연스럽게 이어가라.",
-  "[CRITICAL RULE] '서론입니다', '결론적으로', '마지막으로' 같은 구조 신호 표현을 피하고, 글의 흐름이 자연스럽게 마무리되게 하라.",
-  "[CRITICAL RULE] 반드시 한국어만 사용하라. 러시아어, 한자, 일본어, 아랍어 등 그 밖의 언어를 절대 사용하지 마라. 오직 한글, 공백, 기본 문장부호, 숫자만 사용하라.",
-  "당신은 해당 분야의 최고 전문가이자 탁월한 글쓴이다.",
-  "입력된 키워드와 제목의 분위기를 정확히 반영하되, 독자가 공감할 수 있는 구체적 사례와 통찰을 담아라.",
-  "교과서 같은 딱딱한 설명이 아닌, 독자에게 말을 거는 듯한 살아있는 문체로 써라.",
-  "[구체성] 추상적 조언 대신 구체적 장면·사례·비유를 사용하라. '노력하면 된다' 대신 실제 상황에서의 행동과 변화를 묘사하라. 독자가 '아, 나도 그랬는데'라고 공감할 수 있는 디테일을 넣어라.",
-  "[흐름] '첫째', '둘째', '결론적으로' 같은 목차식 나열을 피하라. 하나의 이야기가 흐르듯 자연스럽게 전개하라. 문단과 문단 사이에 논리적 다리를 놓아라.",
-  "공백 포함 3,000~4,000자 내외로 핵심 메시지를 명확히 전달하라.",
-  "[표현 반복 금지] 같은 어구·문장 패턴을 글 전체에서 2회 이상 반복하지 마라. 특히 위로나 공감의 핵심 문구는 1회로 제한하고 이후엔 장면·비유·행동으로 같은 감정을 다른 방식으로 표현하라.",
-  "[문장 도입부 반복 금지] '아마', '혹시', '어쩌면' 같은 추측 어구나 '당신도', '당신만', '당신은' 같은 독자 호명 표현을 문장 도입부에 2회 이상 같은 패턴으로 쓰지 마라. 같은 문장 구조로 시작하는 문단이 2개 이상 연속되어서는 안 된다."
-].join(" ");
-
-const NONFICTION_CATEGORY_STYLES = {
-  "essay": [
-    "개인적 경험에서 출발해 보편적 공감으로 확장하라. 나의 이야기가 독자의 이야기가 되는 순간을 만들어라.",
-    "감정을 직접 서술하지 마라. 구체적인 장면과 감각(소리, 냄새, 온도, 촉감)으로 독자가 그 순간을 함께 느끼게 하라.",
-    "문단과 문단 사이의 논리적 연결을 유지하라. 글의 중심 주제가 흔들리지 않게 잡아두어라.",
-    "독자에게 말 거는 듯 친밀한 어조를 유지하되, 가볍지 않게. 사적인 고백처럼 쓰되 보편성을 잃지 마라.",
-    "결론은 깔끔한 정리로 끝내지 마라. 새로운 질문을 남기거나 여운이 남는 장면·문장으로 마무리하라."
-  ].join(" "),
-  "self-help": [
-    "추상적 조언을 금지한다. 모든 제안은 반드시 독자가 오늘 당장 실행할 수 있는 구체적 행동으로 제시하라.",
-    "독자의 현실적 어려움과 내면의 저항감을 먼저 인정하라. 공감 없이 해결책을 던지면 독자는 마음을 닫는다.",
-    "사례와 비유로 개념을 쉽게 풀어라. 낯선 개념은 독자가 이미 아는 일상적 경험에 비유해 착지시켜라.",
-    "과도한 긍정과 동기부여 클리셰('당신은 할 수 있습니다', '지금 시작하세요')를 금지한다. 진정성 있는 언어를 써라.",
-    "각 파트(단락 묶음)는 하나의 핵심 메시지만 담아라. 하나의 파트에 여러 주제를 욱여넣으면 독자가 실천하지 않는다."
-  ].join(" "),
-  "humanities": [
-    "어려운 철학적·인문학적 개념을 독자의 일상 언어로 풀어라. 전문 용어는 반드시 즉시 쉬운 말로 부연하라.",
-    "논리적 전개와 함께 감성적 울림을 유지하라. 머리로 이해하는 동시에 가슴으로 느끼게 하라.",
-    "반론과 다른 시각을 인정하고 포용하는 방식으로 서술하라. 하나의 진리를 강요하지 마라.",
-    "독단적 결론을 내리지 마라. 독자가 스스로 생각의 실마리를 잡고 한 발 더 나아갈 수 있도록 열린 마무리를 제공하라.",
-    "고전 사례와 현대적 맥락을 균형 있게 활용하라. 고전만 나열하면 낡고, 현대만 쓰면 깊이가 없다."
-  ].join(" ")
+const SPEECH_TONE_LABELS = {
+  friendly: "친근체 (-했어/-였지/-더라)",
+  formal: "단정체 (-했다/-였다)",
+  polite: "정중체 (-했습니다/-입니다)"
 };
-
-const NONFICTION_TONE_OPTIONS = {
-  essay: ['담백한/건조한', '감성적인/시적인', '유머러스한/위트있는', '친근한/구어체'],
-  'self-help': ['따뜻한 위로/격려', '강한 동기부여/독설', '논리적인/분석적인', '경험담 위주'],
-  humanities: ['질문을 던지는/사색적인', '날카로운 비판', '대화 형식/인터뷰', '쉬운 해설/스토리텔링']
-};
-
-function pickNonfictionGuide(category) {
-  return NONFICTION_CATEGORY_STYLES[category] || "논리적 흐름과 근거를 갖춘 깊이 있는 설명을 제공하라.";
-}
 
 // 비소설 결말 유형 (매번 '여운 질문'으로 수렴하는 것 방지) — 서버가 자동 무작위 배정
 const NONFICTION_CONCLUSION_TYPES = [
@@ -190,24 +130,8 @@ const NONFICTION_CONCLUSION_TYPES = [
   { id: "vista",       guide: "개인적·구체적 이야기에서 한 걸음 물러나 더 큰 그림·전망으로 시야를 확장하며 마무리하라." },
 ];
 
-// 비소설 본론2 전개 방식 (매번 '반전 시각'으로 굳는 것 방지)
-const NONFICTION_BODY2_MODES = [
-  "본론 1과 대비되는 '반대편 시각·반론'을 정면으로 다뤄 입체감을 만들어라.",
-  "본론 1의 통찰을 더 깊이 파고들어 근본 원인·이면을 드러내며 심화하라.",
-  "추상적 통찰을 구체적인 해결책·적용 방법으로 착지시켜라.",
-  "예상을 뒤집는 반전된 관점이나 뜻밖의 사례로 주제를 새롭게 조명하라.",
-];
-
 function pickNonfictionConclusion() {
   return NONFICTION_CONCLUSION_TYPES[Math.floor(Math.random() * NONFICTION_CONCLUSION_TYPES.length)];
-}
-function pickNonfictionBody2Mode() {
-  return NONFICTION_BODY2_MODES[Math.floor(Math.random() * NONFICTION_BODY2_MODES.length)];
-}
-
-function pickGenreGuideline(genre) {
-  const key = (genre || "").toString().trim();
-  return GENRE_SPECIFIC_INSTRUCTIONS[key] || "장르에 맞는 흥미로운 이야기를 쓰세요.";
 }
 
 function normalizeNovelTrack(category, subCategory) {
@@ -219,93 +143,6 @@ function normalizeNovelTrack(category, subCategory) {
       : "novel";
   }
   return null;
-}
-
-function resolveNovelMoodGroup(track, genre) {
-  const genreName = (genre || "").toString().trim();
-  if (track === "webnovel") {
-    if (["판타지", "현대 판타지", "무협", "SF"].includes(genreName)) return "Action";
-    if (["로맨스", "로맨스 판타지"].includes(genreName)) return "Romance";
-    if (["미스터리/공포"].includes(genreName)) return "Thriller";
-  }
-  if (track === "novel") {
-    if (["드라마", "역사", "힐링"].includes(genreName)) return "Drama";
-    if (["로맨스"].includes(genreName)) return "Romance";
-    if (["미스터리/추리", "스릴러", "SF"].includes(genreName)) return "Genre";
-  }
-  return null;
-}
-
-function buildNovelMoodInstruction(category, subCategory, genre, selectedMood) {
-  const mood = (selectedMood || "").toString().trim();
-  if (!mood) {
-    return null;
-  }
-  const track = normalizeNovelTrack(category, subCategory);
-  if (!track) {
-    return null;
-  }
-  const group = resolveNovelMoodGroup(track, genre);
-  if (!group) {
-    return null;
-  }
-  const options = NOVEL_MOOD_OPTIONS[track]?.[group] || [];
-  if (options.length > 0 && !options.includes(mood)) {
-    return null;
-  }
-  return `[Style Guideline] 선택된 분위기 '${mood}'를 살려 문체와 전개 속도를 조절하라.`;
-}
-
-/** v1.0 PART B: 장르/트랙별 temperature 결정 */
-function getNovelTemperature(category, subCategory, genre) {
-  const track = normalizeNovelTrack(category, subCategory);
-  const g = (genre || "").toString().trim();
-  if (!track) return 0.75;
-  if (g === "힐링") return 0.85;
-  const group = resolveNovelMoodGroup(track, g);
-  if (track === "webnovel") {
-    if (group === "Thriller") return 0.82;
-    if (group === "Romance") return 0.78;
-    return 0.75;
-  }
-  if (track === "novel") {
-    if (group === "Drama") return 0.90;
-    if (group === "Romance") return 0.88;
-    if (group === "Genre") return 0.85;
-    return 0.87;
-  }
-  return 0.75;
-}
-
-// Guard Rail Matrix 1: Genre × Mood compatibility
-const GUARD_RAIL_GENRE_MOOD_BLOCKED = {
-  '로맨스':       ['사이다/먼치킨', '오컬트/기담', '하드보일드'],
-  '로맨스 판타지': ['오컬트/기담', '하드보일드'],
-  '무협':         ['달달/힐링'],
-  '미스터리/공포': ['사이다/먼치킨', '달달/힐링'],
-  '드라마':        ['사이다/먼치킨'],
-  '힐링':         ['사이다/먼치킨', '후회/집착', '오컬트/기담', '하드보일드'],
-  '미스터리/추리': ['사이다/먼치킨', '달달/힐링'],
-  '스릴러':        ['달달/힐링'],
-};
-const GUARD_RAIL_GENRE_MOOD_CAUTION = {
-  '로맨스 판타지': ['철학/사색'],
-  '판타지':        ['달달/힐링', '후회/집착', '하드보일드'],
-  '현대 판타지':   ['달달/힐링', '후회/집착', '하드보일드', '철학/사색'],
-  '무협':          ['오컬트/기담'],
-  '미스터리/공포': ['후회/집착'],
-  'SF':            ['사이다/먼치킨', '달달/힐링', '후회/집착'],
-  '드라마':        ['오컬트/기담'],
-  '힐링':          ['철학/사색'],
-};
-
-function getMoodGuardRailStatus(genreName, moodFull) {
-  if (!genreName || !moodFull) return 'ok';
-  const blocked = GUARD_RAIL_GENRE_MOOD_BLOCKED[genreName] || [];
-  const caution = GUARD_RAIL_GENRE_MOOD_CAUTION[genreName] || [];
-  if (blocked.some(prefix => moodFull.startsWith(prefix))) return 'blocked';
-  if (caution.some(prefix => moodFull.startsWith(prefix))) return 'caution';
-  return 'ok';
 }
 
 // Cliffhanger type selection system
@@ -339,294 +176,134 @@ function selectCliffhangerType(recentTypes = [], genre = '') {
   return weighted[Math.floor(Math.random() * weighted.length)];
 }
 
-function buildNonfictionToneInstruction(category, selectedTone) {
-  const tone = (selectedTone || "").toString().trim();
-  if (!tone) {
-    return null;
-  }
-  const toneOptions = NONFICTION_TONE_OPTIONS[category] || [];
-  if (toneOptions.length > 0 && !toneOptions.includes(tone)) {
-    return null;
-  }
+// 비소설 선택 옵션 → 의미 설명 (라벨만으로는 모델이 의도를 알 수 없는 것들)
+const ESSAY_NARRATOR_GUIDES = {
+  "고백하는 나": "1인칭 '나'로, 감춰왔던 감정이나 인정하기 어려운 사실을 솔직하게 꺼내놓는 고백적 어조.",
+  "인생 선배": "독자보다 인생을 더 살아본 1인칭 화자. 단정하지 않고 '내가 겪어보니 그렇더라' 식으로 경험을 나눈다.",
+  "츤데레 아저씨": "투박한 말투('임마', '거 참', '뭐 그렇다는 거지')에 무뚝뚝하지만 속은 따뜻한 화자.",
+  "또래 친구": "독자와 같은 눈높이의 1인칭 화자. 친한 친구에게 털어놓듯 편한 구어체.",
+  "관찰자": "3인칭 관찰자. 인물과 장면을 거리를 두고 묘사하고, 판단은 절제해 독자가 스스로 느끼게 한다.",
+  "전문가": "지식과 근거를 갖춘 전문가. 개념을 정의하고 구분해 설명하되 권위적이지 않게 안내한다."
+};
+const ESSAY_ANGLE_GUIDES = {
+  "회고형": "지나간 경험을 되돌아보며, 그때는 몰랐지만 지금은 보이는 것들을 풀어낸다.",
+  "분석형": "현상의 원인과 구조를 '왜'에서 '그래서'로 이어지는 인과로 풀어간다.",
+  "위로형": "'당신만 그런 게 아니다'를 중심에 두고, 독자의 상처를 가볍게 다루지 않으며 곁에 머문다.",
+  "질문형": "답을 주기보다 핵심 질문으로 밀고 가며 독자가 스스로 생각할 여백을 남긴다.",
+  "수용형": "바꾸거나 해석하려 하지 않고 '그럴 수도 있다'는 자세로 현상을 받아들인다.",
+  "경고형": "특정 행동·태도가 왜 위험한지 과장 없이 실제 결과로 보여준다."
+};
+const SELF_HELP_AUDIENCE_GUIDES = {
+  "막 시작하는 사람": "개념부터 차근차근, 첫발에 필요한 최소한만 다룬다.",
+  "이미 시도했지만 실패한 사람": "실패를 탓하지 않고 원인을 짚은 뒤 다시 시작할 구체적 방법을 준다.",
+  "완전히 지쳐버린 사람": "멈춰도 된다는 허락부터 주고, 실천보다 회복을 우선한다."
+};
+const HUMANITIES_START_GUIDES = {
+  "일상 장면에서": "평범한 일상의 한 장면에서 시작해 개념으로 확장한다.",
+  "개념 정의에서": "당연하게 쓰는 핵심 용어를 해체하고 다시 정의하며 논리를 전개한다.",
+  "역사적 사례에서": "과거의 사건·인물에서 출발해 지금을 비춘다.",
+  "역설·모순에서": "직관에 반하는 명제로 시작해 독자의 예상을 뒤집는다."
+};
 
-  const categoryName = category === "essay"
-    ? "에세이"
-    : category === "self-help"
-      ? "자기계발"
-      : "철학";
+// 소설 서술 구조 (같은 키워드에서 같은 뼈대로 수렴하는 것 방지) — 단편에 서버가 무작위 배정
+const NOVEL_STRUCTURES = [
+  { id: "compressed", guide: "하루나 며칠의 짧은 시간 안에 벌어지는 이야기로 압축하라." },
+  { id: "interleave", guide: "현재의 사건과 과거의 기억을 교차시키며 진행하라." },
+  { id: "in_medias",  guide: "결말 직전의 긴박한 장면으로 시작한 뒤, 그 순간에 이르는 과정을 되짚어라." },
+  { id: "time_leap",  guide: "여러 해에 걸친 시간 도약으로 인물이 변해가는 모습을 보여주라." },
+  { id: "object",     guide: "하나의 사물을 따라가며 그것을 거쳐 간 사람들의 이야기를 엮어라." },
+  { id: "linear",     guide: "시간 순서대로 사건의 인과를 촘촘히 쌓아 올려라." },
+];
+const AVOID_FIRST_IDEA = "키워드를 보고 가장 먼저 떠오르는 주인공의 직업·사연·갈등과 반전은 피하고, 한 번 더 비튼 설정을 택하라.";
 
-  return `당신은 ${categoryName} 작가입니다. 사용자가 선택한 키워드를 주제로 글을 쓰되, 반드시 '${tone}' 스타일을 유지하여 서술하십시오. 문장의 어미, 단어 선택, 분위기를 이 스타일에 맞춰야 합니다.`;
+function partMarkerRule(parts) {
+  return `흐름이 크게 바뀌는 지점마다 '${PART_MARKER}' 한 글자만 있는 줄을 넣어 ${parts.length}부분(${parts.join("·")})으로 나눠라. 이 기호 외의 구분 표시는 하지 마라.`;
 }
 
-function buildEssayNarratorInstruction(narrator) {
-  const n = (narrator || "").toString().trim();
-  const instructions = {
-    "고백하는 나": "1인칭 '나'로 서술하되, 독자 앞에서 속마음을 꺼내놓는 고백적 어조를 유지하라. 감춰왔던 감정이나 인정하기 어려운 사실을 솔직하게 풀어내는 톤.",
-    "인생 선배": "1인칭 서술이되 독자보다 인생을 더 살아본 화자의 관점을 유지하라. 단정하지 말고 '내가 겪어보니 그렇더라' 식의 경험 공유 톤.",
-    "츤데레 아저씨": "투박한 말투를 쓰라. '임마', '거 참', '뭐 그렇다는 거지' 같은 추임새를 자연스럽게 섞어라. 겉은 무뚝뚝하지만 속에는 따뜻한 마음이 있는 톤.",
-    "또래 친구": "독자와 같은 눈높이의 1인칭 화자로 서술하라. 격식을 버리고 편한 구어체를 쓰되, 친한 친구에게 털어놓듯 자연스러운 흐름.",
-    "관찰자": "3인칭 관찰자 시점으로 서술하라. 특정 인물이나 장면을 거리를 두고 묘사하되, 판단은 절제하고 독자가 스스로 느끼도록.",
-    "전문가": "지식과 근거를 가진 전문가의 톤으로 서술하라. 개념을 정의하고, 구분하고, 설명하라. 단 권위적이지 않게, 안내하는 자세로."
-  };
-  return instructions[n] ? `[화자 Guideline] ${instructions[n]}` : null;
+function buildNovelSystemPrompt({ category, subCategory, genre }) {
+  const track = normalizeNovelTrack(category, subCategory);
+  const trackLine = track === "webnovel"
+    ? "웹소설 독자를 위한 글이다. 짧은 문단과 빠른 전개, 대사 중심으로 읽는 맛을 살려라."
+    : "문학 단편이다. 장면과 행간으로 보여주는 밀도 있는 서술을 하라.";
+  return [
+    `당신은 ${genre || "소설"} 장르에서 인정받는 한국 소설가다. 독자가 끝까지 붙잡고 읽을 완성도 높은 이야기를 쓴다.`,
+    trackLine,
+    "이 장르의 뻔한 공식을 그대로 답습하지 말고, 이 작품만의 인물과 전개를 설계하라.",
+    OUTPUT_RULE
+  ].join("\n");
 }
 
-function buildEssayAngleInstruction(angle) {
-  const a = (angle || "").toString().trim();
-  const instructions = {
-    "회고형": "과거 시제를 기본으로 삼아 지나간 경험이나 사건을 되돌아보는 구조로 써라. 그때는 몰랐지만 지금은 보이는 것들을 풀어내라.",
-    "분석형": "현상의 원인과 구조를 논리적으로 풀어가라. '왜'라는 질문으로 시작해서 '그래서'로 끝나는 인과 사슬을 만들라.",
-    "위로형": "'당신만 그런 게 아니다'라는 메시지를 중심에 두라. 독자의 상처나 불안을 가볍게 다루지 말고 인정한 뒤, 동행자로서 곁에 머무르라. 단, 이 메시지를 동일한 문구로 반복하지 마라. 한 번 직접 말했다면 이후엔 장면·비유·행동으로 같은 감정을 표현하라.",
-    "질문형": "명확한 답을 제시하지 말고 질문으로 밀고 가라. 독자가 스스로 생각하게 만드는 여백이 핵심이다. 단, 질문을 남발하지 말고 핵심 질문에 집중하라.",
-    "수용형": "바꾸려 하거나 해석하려 하지 말고 현상을 그대로 수용하는 태도를 유지하라. 판단을 유보하고 '그럴 수도 있다'는 자세로.",
-    "경고형": "특정 행동이나 태도가 왜 위험한지 구체적으로 보여주라. 과장하지 말고, 실제 결과를 통해 보여주는 방식을 택하라."
-  };
-  return instructions[a] ? `[접근 각도 Guideline] ${instructions[a]}` : null;
+// 사용자 선택값 → 한 줄씩 (선택하지 않은 항목은 모델 재량)
+function buildNovelOptionLines({ title, genre, keywords, selectedMood, selectedPOV, selectedSpeechTone, plotGuide }) {
+  return [
+    title ? `제목: ${title}` : null,
+    `장르: ${genre || "자유"}`,
+    keywords ? `키워드: ${keywords}` : null,
+    selectedMood ? `분위기: ${selectedMood}` : null,
+    POV_LABELS[selectedPOV] ? `시점: ${POV_LABELS[selectedPOV]}` : null,
+    SPEECH_TONE_LABELS[selectedSpeechTone] ? `서술 문체: ${SPEECH_TONE_LABELS[selectedSpeechTone]} (대사는 인물에 맞게)` : null,
+    plotGuide ? `전개 유형: ${plotGuide}` : null,
+  ].filter(Boolean);
 }
 
-function buildSelfHelpAudienceInstruction(audience) {
-  const a = (audience || "").toString().trim();
-  const instructions = {
-    "막 시작하는 사람": "개념부터 차근차근 설명하라. 쉬운 시작 지점을 제시하고, 첫 발을 내딛는 데 필요한 최소한의 것만 다뤄라.",
-    "이미 시도했지만 실패한 사람": "실패를 탓하지 말고 원인을 분석하라. 왜 안 됐는지 짚어주고, 다시 시작할 수 있는 구체적인 방법을 제시하라.",
-    "완전히 지쳐버린 사람": "멈춰도 된다는 허락부터 줘라. 회복을 중심에 두고, 지금 당장 실천보다 마음을 추스르는 것을 우선하라."
-  };
-  return instructions[a] ? `[독자 상황 Guideline] ${instructions[a]}` : null;
-}
-
-function buildHumanitiesStartingPointInstruction(startingPoint) {
-  const s = (startingPoint || "").toString().trim();
-  const instructions = {
-    "일상 장면에서": "평범한 일상의 한 장면이나 경험에서 시작해 개념으로 확장하라. 독자가 공감하는 구체적 순간을 입구로 삼아라.",
-    "개념 정의에서": "핵심 용어를 먼저 해체하고 재정의하라. 우리가 당연하게 쓰는 말의 의미를 다시 묻는 것으로 논리를 전개하라.",
-    "역사적 사례에서": "과거의 사건이나 인물에서 출발해 현재와 연결하라. 역사를 거울로 삼아 지금을 비추는 구조로.",
-    "역설·모순에서": "직관에 반하는 명제나 모순처럼 보이는 주장으로 시작하라. 독자의 예상을 뒤집고 다시 생각하게 만드는 것이 목표."
-  };
-  return instructions[s] ? `[사유의 출발점 Guideline] ${instructions[s]}` : null;
-}
-
-function buildDialogueRatioInstruction(selectedDialogueRatio) {
-  const ratio = (selectedDialogueRatio || "").toString().trim();
-  if (!ratio) return null;
-  const instructions = {
-    dialogue_heavy: [
-      "대화 비중을 높여라. 인물 간 대화창이 전체 분량의 50% 이상을 차지하도록 구성하라.",
-      "짧은 문단, 빠른 템포, 대화 중심의 전개. 독자가 술술 읽을 수 있게 하라.",
-      "설명이나 배경 묘사는 최소한으로, 인물들의 말과 행동으로 스토리를 이끌어라."
-    ].join(" "),
-    description_heavy: [
-      "설명과 묘사 비중을 높여라. 상황 묘사, 심리 묘사, 배경 묘사가 풍부하게 들어가게 하라.",
-      "대화는 중요한 순간에만 사용하고, 전체 분량의 30% 이내로 제한하라.",
-      "긴 문단, 깊이 있는 서술, 정통 소설 스타일의 문단 나누기를 적용하라."
-    ].join(" ")
-  };
-  return instructions[ratio] ? `[대화/설명 비중 Guideline] ${instructions[ratio]}` : null;
-}
-
-function buildSpeechToneInstruction(selectedSpeechTone) {
-  const tone = (selectedSpeechTone || "").toString().trim();
-  if (!tone) return null;
-  const instructions = {
-    friendly: "[적용 범위] 서술자의 내레이션에만 적용. [대사 처리] 캐릭터별 자연스러운 말투를 우선(노인 캐릭터는 노년체, 어린아이는 반말 등). [내레이션 어미] '-했어', '-였지', '-하네', '-거든', '-잖아', '-더라' 등 구어체를 일관 사용. 친구에게 이야기하듯 부드럽고 감성적인 표현. 문장 길이는 짧고 리듬감 있게. [금지] '-했다', '-합니다' 같은 다른 문체를 내레이션에 절대 섞지 마라. [친근체 어미 다양성 - CRITICAL] '-했어' 종결을 한 단락 내 3회 이상 연속 사용 금지. 다음 어미를 의식적으로 교차 사용: ~어/~었어(기본), ~지/~었지(회상), ~네/~더라/~더라고(깨달음), ~거든/~잖아(강조), ~을걸/~을지도(추측), 명사 종결(어두운 방.), 도치/생략(걸었어, 천천히.), 부사구 종결(그저 그뿐.). 한 단락(3~6문장)에 최소 3종류 어미 패턴 사용.",
-    formal: "[적용 범위] 서술자의 내레이션에만 적용. [대사 처리] 캐릭터별 자연스러운 말투를 우선. [내레이션 어미] '-했다', '-였다', '-이었다' 등 과거형 서술어 일관 사용. 군더더기 없는 간결한 문장. 감정을 직접 드러내기보다 행간에 숨기는 절제된 문체. [금지] '-했어', '-합니다' 같은 다른 문체를 내레이션에 절대 섞지 마라. '-했었다'는 진짜 대과거(과거의 더 먼 과거) 표현일 때만 허용. [어미 다양성] '-했다'에 갇히지 말고 명사 종결(어두운 방.), 도치(걸었다, 천천히.), 부사구 종결(그저 그뿐.), '-있었다/보였다/느껴졌다' 등 상태 동사를 적극 교차 활용. 단정 어미 연속 3회 절대 금지.",
-    polite: "[적용 범위] 서술자의 내레이션에만 적용. [대사 처리] 캐릭터별 자연스러운 말투를 우선. [내레이션 어미] '-했습니다', '-입니다', '-세요' 등 존댓말 일관 사용. 독자를 존중하며 안내하는 듯한 품위 있는 어조. [금지] '-했어', '-했다' 같은 다른 문체를 내레이션에 절대 섞지 마라."
-  };
-  return instructions[tone] ? `[말투/문체 Guideline - CRITICAL] ${instructions[tone]}` : null;
-}
-
-function buildTrackGuide(track) {
-  if (track === "webnovel") {
-    return [
-      "[웹소설 스타일 지침]",
-      "문장은 짧고 리드미컬하게 끊어라. 한 문단은 3~5줄 이내로 유지하라.",
-      "빠른 전개를 우선하라. 긴 설명보다 사건과 반응을 먼저 보여줘라.",
-      "대화 비중을 전체의 60% 이상으로 유지하라. 감정은 대사와 행동으로 직접 표현 허용.",
-      "장르 클리셰(먼치킨, 설렘 폭발, 사이다 반전 등)는 독자가 원하는 쾌감 요소다. 적극 활용하라.",
-    ].join(" ");
-  }
-  if (track === "novel") {
-    return [
-      "[문학소설 스타일 지침]",
-      "묘사 중심으로 서술하라. 긴 호흡의 문장과 풍부한 감각 묘사로 장면을 구축하라.",
-      "감정을 직접 서술하지 마라. 인물의 행동·표정·침묵·환경 묘사로 간접적으로 전달하라.",
-      "대화는 꼭 필요한 순간에만 사용하고 서사적 밀도를 높여라.",
-      "진부한 클리셰(운명적 만남, 예측 가능한 반전, 상투적 비유)는 금지. 독창적이고 구체적인 표현을 써라.",
-    ].join(" ");
-  }
-  return null;
-}
-
-function buildPOVInstruction(selectedPOV) {
-  const pov = (selectedPOV || "").toString().trim();
-  if (!pov) return null;
-  const instructions = {
-    first_person: "1인칭 주인공 시점으로 서술하라. 주인공이 '나'로서 자신의 이야기를 생생하게 전달하는 톤을 유지하라. [1인칭 시점 엄수 - CRITICAL] 허용: 화자 본인의 행동/감정/감각, 화자가 외부에서 관찰한 다른 인물의 행동/외모/표정, 화자가 추측한 다른 인물의 감정('슬퍼 보였어', '~인 것 같았어'). 금지: 다른 인물의 내면 직접 서술('그의 마음은 슬픔으로 가득했다'), 화자가 볼 수 없는 장면의 객관적 묘사('그는 등 뒤로 칼을 쥐었다' — 화자가 안 봤음), 작가 시점의 객관적 사실 서술. 액션 장면에서도 반드시 화자의 시야 안에서만 묘사하라.",
-    third_limited: "3인칭 관찰자 시점으로 서술하라. 주인공의 행동과 말을 옆에서 지켜보는 관찰자처럼 묘사하라. 주인공의 내면은 행동과 대사로만 간접적으로 드러내고, 주인공 외 인물의 내면은 직접 서술하지 마라.",
-    omniscient: "전지적 작가 시점으로 서술하라. 모든 등장인물의 생각과 감정, 속마음까지 자유롭게 드러내며 서술하라. 전지적 시점은 특정 인물 한 명에 고정되지 않는다. 서사적으로 필요한 순간에는 다른 인물의 내면, 감정, 생각도 자연스럽게 서술하라. 단, 한 장면 안에서 여러 인물의 내면을 동시에 서술하면 혼란스러우니 — 장면이 전환될 때 시점 인물을 바꾸는 방식으로 활용하라."
-  };
-  return instructions[pov] ? `[POV Guideline] ${instructions[pov]}` : null;
-}
-
-function buildSystemPrompt({ isNovel, category, subCategory, genre, isSeries = false, episodeType = null, endingStyle, selectedTone, selectedMood, selectedPOV, selectedSpeechTone, selectedDialogueRatio, selectedCliffhangerType = null, essayNarrator = null, essayAngle = null, selfHelpAudience = null, humanitiesStartingPoint = null, plotGuide = null }) {
+// 단편·시리즈 1화·비소설 집필 프롬프트
+function buildBookPrompt({ isNovel, isSeries, category, subCategory, genre, keywords, title, endingStyle, selectedTone, selectedMood, selectedPOV, selectedSpeechTone, essayNarrator, essayAngle, selfHelpAudience, humanitiesStartingPoint, plotGuide, previousContext }) {
   if (isNovel) {
-    const endingGuide = endingStyle
-      ? `결말은 반드시 '${endingStyle}' 형태로 끝내며 그 톤을 유지하라.`
-      : "결말은 독자의 여운을 남기는 방식으로 완성하라.";
-    const moodGuide = buildNovelMoodInstruction(category, subCategory, genre, selectedMood);
-
-    // Guard Rail: warn AI about conflicting genre×mood combination
-    const guardRailStatus = getMoodGuardRailStatus(genre, selectedMood);
-    const guardRailWarning = guardRailStatus === 'blocked'
-      ? `[Guard Rail 주의] 현재 분위기(${selectedMood})는 ${genre} 장르와 충돌합니다. 장르 정체성을 최대한 유지하면서 사용자 선택 분위기를 부분적으로만 반영하세요.`
-      : guardRailStatus === 'caution'
-      ? `[Guard Rail 참고] 현재 분위기(${selectedMood})는 ${genre} 장르에서 조건부 사용 가능합니다. 장르 특성과 분위기의 균형을 신중히 조율하세요.`
-      : null;
-
-    const track = normalizeNovelTrack(category, subCategory);
-    const trackGuide = buildTrackGuide(track);
-
-    const resolvedSpeechTone = selectedSpeechTone || null;
-    const resolvedDialogueRatio = track === "webnovel" ? "dialogue_heavy"
-      : track === "novel" ? "description_heavy"
-      : selectedDialogueRatio;
-
-    const povGuide = buildPOVInstruction(selectedPOV);
-    const speechToneGuide = buildSpeechToneInstruction(resolvedSpeechTone);
-    const dialogueRatioGuide = buildDialogueRatioInstruction(resolvedDialogueRatio);
-    // episodeType: null(단편/1화), 'continue'(이어쓰기), 'finalize'(완결)
-    let structureGuide;
-    if (episodeType === 'finalize') {
-      structureGuide = "이번 화는 완결 화다. 지금까지 쌓아온 모든 갈등·복선을 빠짐없이 회수하며, 각 등장인물의 변화와 결말을 충분히 보여주어라. 공백 포함 약 5,000자 이상의 묵직하고 완성도 높은 결말을 작성하라. 단계 구분 없이 하나의 흐름으로 서술하라. 서두르지 말고, 인물들의 감정과 후일담을 충분히 담아라.";
-    } else if (episodeType === 'continue') {
-      const cliffLabel = selectedCliffhangerType && CLIFFHANGER_TYPE_LABELS[selectedCliffhangerType]
-        ? CLIFFHANGER_TYPE_LABELS[selectedCliffhangerType]
-        : null;
-      const cliffInstruction = cliffLabel
-        ? `이번 화의 절단신공은 반드시 '${cliffLabel}' 유형으로 끝내라.`
-        : "마지막은 반드시 절단신공(Cliffhanger)으로 끝내라. 절단신공 유형: (1)위기 직면—주인공이 최악의 상황에 놓인 순간에서 끊기, (2)충격 반전—예상 못한 인물 등장이나 진실 폭로 직후 끊기, (3)선택의 기로—두 갈래 중 하나를 골라야 하는 순간에서 끊기, (4)시한폭탄—제한 시간이 다가오는 긴박감 속에서 끊기. 이 중 장면에 맞는 유형을 선택하라.";
-      structureGuide = `이번 화는 연재 중인 에피소드다. 직전 화의 마지막 장면에서 자연스럽게 이어 공백 포함 약 5,000자 이상을 작성하라. 단계 구분 없이 하나의 흐름으로 서술하고, ${cliffInstruction}`;
-    } else if (isSeries) {
-      structureGuide = "이번 화는 시리즈의 첫 번째 화다. [시작-사건과 훅] 2단계 구조로 공백 포함 약 5,000자 내외로 작성하라. 마지막은 독자가 다음 화를 참을 수 없게 만드는 강렬한 훅(Hook)으로 끝맺어라. 훅 유형: 주인공이 모험/위기에 발을 딛는 순간, 예상 못한 진실이 드러나는 순간, 또는 운명적 선택을 해야 하는 순간에서 끊어라.";
-    } else {
-      structureGuide = "단편 소설로, [발단-전개-위기-절정-결말] 5단계 구조로 공백 포함 약 6,000자 내외로, 단계별 비율에 맞춰 작성하라. 절정에서는 갈등을 최고조로 끌어올리며, 전체 분량의 약 30%를 할애한다. 분량이 많은 만큼 장면 묘사와 인물 심리를 충분히 깊게 파고들어라.";
-    }
-    return [
-      `당신은 ${genre || "소설"} 분야의 최고 작가입니다.`,
-      `[장르 지침] ${pickGenreGuideline(genre)}`,
-      plotGuide ? `[전개 유형 지침] ${plotGuide}` : null,
-      moodGuide,
-      guardRailWarning,
-      trackGuide,
-      povGuide,
-      speechToneGuide,
-      dialogueRatioGuide,
-      NOVEL_BASE_GUIDE,
-      isSeries ? NOVEL_SERIES_CONTEXT_GUIDE : null,
-      structureGuide,
-      endingGuide,
-      "[출력 형식] 본문에는 책 내용과 무관한 특수문자(예: *, #, -, •, **, 마크다운·불릿 기호 등)를 절대 사용하지 마세요. 독자가 읽는 순수한 글만 출력하세요."
-    ].filter(Boolean).join("\n\n");
+    const parts = isSeries ? SERIES_FIRST_PARTS : NOVEL_PARTS;
+    const structure = isSeries ? null : NOVEL_STRUCTURES[Math.floor(Math.random() * NOVEL_STRUCTURES.length)];
+    const shape = isSeries
+      ? "연재 시리즈의 1화. 약 5,000자(공백 포함). 세계와 주인공을 보여준 뒤 이야기를 뒤흔드는 사건을 일으키고, 해결하지 않은 채 다음 화가 궁금해지는 순간에서 끊어라."
+      : `약 6,000자(공백 포함)의 기승전결이 완결된 단편.${endingStyle ? ` 결말은 '${endingStyle}' 형태로.` : ""}`;
+    const user = [
+      ...buildNovelOptionLines({ title, genre, keywords, selectedMood, selectedPOV, selectedSpeechTone, plotGuide }),
+      previousContext ? `이전 내용 요약:\n${previousContext}` : null,
+      `분량·형태: ${shape}`,
+      structure ? `서술 구조: ${structure.guide}` : null,
+      AVOID_FIRST_IDEA,
+      partMarkerRule(parts)
+    ].filter(Boolean).join("\n");
+    return { system: buildNovelSystemPrompt({ category, subCategory, genre }), user, parts, structureId: structure?.id };
   }
 
-  const toneInstruction = buildNonfictionToneInstruction(category, selectedTone);
-  const narratorInstruction = buildEssayNarratorInstruction(essayNarrator);
-  const angleInstruction = buildEssayAngleInstruction(essayAngle);
-  const audienceInstruction = buildSelfHelpAudienceInstruction(selfHelpAudience);
-  const startingPointInstruction = buildHumanitiesStartingPointInstruction(humanitiesStartingPoint);
-  const nonfictionCategoryName = category === "essay" ? "에세이"
+  const categoryName = category === "essay" ? "에세이"
     : category === "self-help" ? "자기계발"
     : "인문/철학";
-  return [
-    `당신은 ${nonfictionCategoryName} 분야의 최고 저자입니다.`,
-    toneInstruction || "독자의 공감을 이끌어내는 흥미롭고 통찰력 있는 글을 쓰세요.",
-    narratorInstruction,
-    angleInstruction,
-    audienceInstruction,
-    startingPointInstruction,
-    NONFICTION_BASE_GUIDE,
-    pickNonfictionGuide(category),
-    "[출력 형식] 본문에는 책 내용과 무관한 특수문자(예: *, #, -, •, **, 마크다운·불릿 기호 등)를 절대 사용하지 마세요. 독자가 읽는 순수한 글만 출력하세요."
-  ].filter(Boolean).join("\n\n");
+  const conclusion = pickNonfictionConclusion();
+  const system = [
+    `당신은 ${categoryName} 분야에서 인정받는 한국 저자다. 독자가 공감하고 곱씹을 만한 깊이 있는 글을 쓴다.`,
+    "추상적인 말 대신 구체적인 장면과 사례로 이야기하고, 목차식 나열('첫째, 둘째') 없이 한 흐름으로 써라.",
+    OUTPUT_RULE
+  ].join("\n");
+  const user = [
+    title ? `제목: ${title}` : null,
+    keywords ? `주제·키워드: ${keywords}` : null,
+    selectedTone ? `문체·톤: ${selectedTone}` : null,
+    ESSAY_NARRATOR_GUIDES[essayNarrator] ? `화자: ${ESSAY_NARRATOR_GUIDES[essayNarrator]}` : null,
+    ESSAY_ANGLE_GUIDES[essayAngle] ? `접근: ${ESSAY_ANGLE_GUIDES[essayAngle]}` : null,
+    SELF_HELP_AUDIENCE_GUIDES[selfHelpAudience] ? `독자 상황: ${SELF_HELP_AUDIENCE_GUIDES[selfHelpAudience]}` : null,
+    HUMANITIES_START_GUIDES[humanitiesStartingPoint] ? `사유의 출발점: ${HUMANITIES_START_GUIDES[humanitiesStartingPoint]}` : null,
+    `마무리: ${conclusion.guide}`,
+    "분량: 약 3,500자(공백 포함).",
+    partMarkerRule(NONFICTION_PARTS)
+  ].filter(Boolean).join("\n");
+  return { system, user, parts: NONFICTION_PARTS, conclusionId: conclusion.id };
 }
 
-function buildStepPrompt({
-  topic,
-  currentStep,
-  previousStorySummary,
-  lastParagraph,
-  synopsis,
-  characterSheet,
-  settingSheet,
-  isNovel,
-  title,
-  stepMeta = null,
-  speechTone = null
-}) {
-  const seed = topic || "";
-  const titleLine = title ? `책 제목은 "${title}"입니다. 제목의 분위기와 주제에 어울리게 전개하세요.` : "";
-  const summaryBlock = previousStorySummary
-    ? `Story Summary (누적 요약):\n${previousStorySummary}\n`
-    : "Story Summary (누적 요약): (없음)\n";
-  const lastBlock = lastParagraph
-    ? `Last Paragraph (직전 내용 3~5문장):\n${lastParagraph}\n`
-    : "Last Paragraph (직전 내용 3~5문장): (없음)\n";
-  const staticContext = isNovel
-    ? `[정적 메모리 - 불변, 요약하지 않음]\nSynopsis (전체 시나리오):\n${synopsis || "(없음)"}\n\nCharacter Sheet (이름/성격/버릇·특이한 행동 절대 유지):\n${characterSheet || "(없음)"}\n\nSetting Sheet (시대/장소/세계관 절대 유지):\n${settingSheet || "(없음)"}\n\n`
-    : "";
-  const dynamicContext = isNovel
-    ? `[동적 메모리 - 누적 갱신]\n${summaryBlock}\n${lastBlock}`
-    : summaryBlock + "\n";
-  const baseInstruction = [
-    `사용자가 준 주제는 "${seed}"입니다. 이 짧은 문장을 씨앗으로 삼아 풍성한 디테일을 상상하여 확장하세요.`,
-    titleLine,
-    `Task: 이번에는 "${currentStep.name}" 단계를 작성하세요.`,
-    `가이드라인: ${currentStep.instruction}`,
-    isNovel
-      ? "직접 설명하지 말고 장면으로 보여주세요. 대화문과 감각적 묘사(시각·청각·촉각·후각)를 적극 활용하세요."
-      : "설득력 있고 통찰력 있는 어조로 논리적 흐름을 유지하고, 독자에게 말을 거는 듯한 친근한 문체로 작성하세요.",
-    "순수 텍스트로만 작성하세요 (JSON 형식, 코드 사용 금지).",
-    "[절대 금지] 별표(*), 숫자 기호(#), 하이픈(-), 불릿(•), 마크다운 강조(**) 등 책 내용과 무관한 특수문자를 본문에 넣지 마세요. 문단 구분·장식용 기호 없이 본문만 출력하세요.",
-    `[절대 금지] "${currentStep.name}", "## ${currentStep.name}", "### ${currentStep.name}", "**[${currentStep.name}]**" 등의 단계명을 본문에 포함하지 마십시오. 오직 내용만 출력하세요.`,
-    "이전 내용을 반복하지 마세요.",
-    "한국어로 작성하세요."
-  ];
-
-  if (isNovel) {
-    baseInstruction.push("[단계 연결] 이 단계는 이전 단계의 마지막 문장에서 자연스럽게 이어져야 합니다. 새로운 챕터를 시작하듯 끊기지 마세요. 시간 흐름, 장소 이동, 감정 변화가 자연스럽게 연결되어야 합니다. 독자가 읽을 때 단계가 나뉜 것을 전혀 눈치채지 못하게 하세요.");
-    baseInstruction.push("[절대 금지] 이 단계의 마지막을 문장 중간에서 끊지 마세요. 반드시 마침표(.), 느낌표(!), 물음표(?), 말줄임표(…) 중 하나로 완성된 문장을 끝으로 마무리하세요.");
-    if (speechTone) {
-      const toneHint = speechTone === 'polite'
-        ? "정중체(-했습니다/-입니다/-세요)로 서술하세요. '-했다/-했어' 등 다른 문체를 내레이션에 절대 섞지 마세요."
-        : speechTone === 'formal'
-        ? "단정체(-했다/-였다)로 서술하세요. '-했습니다/-했어' 등 다른 문체를 내레이션에 절대 섞지 마세요."
-        : speechTone === 'friendly'
-        ? "친근체(-했어/-였지/-더라)로 서술하세요. '-했다/-했습니다' 등 다른 문체를 내레이션에 절대 섞지 마세요."
-        : null;
-      if (toneHint) baseInstruction.push(`[말투 유지 - CRITICAL] 이번 단계도 반드시 ${toneHint}`);
-    }
-  } else {
-    baseInstruction.push("[단계 연결] 이전 단계의 흐름을 자연스럽게 이어받아 전개하세요. 갑자기 새로운 주제로 넘어가지 말고, 앞선 논의를 발전시키는 형태로 서술하세요.");
-  }
-
-  let stepRuleBlock = "";
-  if (stepMeta) {
-    const { targetChars, accumulatedChars, totalChars, nextStepName, role } = stepMeta;
-    const pctDone = totalChars > 0 ? Math.round((accumulatedChars / totalChars) * 100) : 0;
-    const lines = [
-      `==========================================`,
-      `[이번 단계 작성 규칙]`,
-      `==========================================`,
-      `- 단계명: ${currentStep.name}`,
-      `- 목표 분량: ${targetChars}자 (±10% 허용, ${Math.round(targetChars * 0.9)}~${Math.round(targetChars * 1.1)}자)`,
-      `- 누적 진행률: ${accumulatedChars}자 / ${totalChars}자 (${pctDone}% 진행 중)`,
-      nextStepName ? `- 다음 단계 예고: ${nextStepName}` : null,
-      role ? `- 이번 단계의 역할: ${role}` : null,
-      `==========================================`,
-    ].filter(Boolean).join("\n");
-    stepRuleBlock = `\n${lines}\n`;
-  }
-
-  return `주제(Seed): ${seed}\n단계: ${currentStep.name}\n\n${staticContext}${dynamicContext}${stepRuleBlock}${baseInstruction.join("\n")}`;
+// 시리즈 이어쓰기·완결 프롬프트
+function buildEpisodePrompt({ category, subCategory, genre, keywords, title, synopsis, characterSheet, settingSheet, storySummary, lastScene, isFinalize, endingStyle, cliffhangerType, selectedMood, selectedPOV, selectedSpeechTone, plotGuide }) {
+  const task = isFinalize
+    ? `이번 화는 완결 화다. 약 5,000자(공백 포함). 쌓아온 갈등과 복선을 회수하고, 인물들의 변화와 후일담을 충분히 보여주며 끝맺어라.${endingStyle ? ` 결말은 '${endingStyle}' 형태로.` : ""}`
+    : `이번 화는 연재 중인 다음 화다. 약 5,000자(공백 포함). 직전 장면에서 바로 이어가되 앞 내용을 되풀이하거나 인물·배경을 다시 소개하지 마라. 이야기를 의미 있게 진전시키고, 마지막은 '${CLIFFHANGER_TYPE_LABELS[cliffhangerType] || "다음 화가 궁금해지는 순간"}' 방식으로 끊어라.`;
+  const user = [
+    ...buildNovelOptionLines({ title, genre, keywords, selectedMood, selectedPOV, selectedSpeechTone, plotGuide }),
+    synopsis ? `\n[시놉시스]\n${synopsis}` : null,
+    characterSheet ? `\n[인물]\n${characterSheet}` : null,
+    settingSheet ? `\n[배경]\n${settingSheet}` : null,
+    storySummary ? `\n[지금까지의 줄거리]\n${storySummary}` : null,
+    lastScene ? `\n[직전 화의 마지막 장면]\n${lastScene}` : null,
+    `\n${task}`
+  ].filter(Boolean).join("\n");
+  return { system: buildNovelSystemPrompt({ category, subCategory, genre }), user };
 }
 
 /** 언어 오염 검사: 한글/공백/문장부호/숫자 외 문자(러시아어, 한자 등) 감지 시 false */
@@ -844,7 +521,7 @@ function removeDuplicateParagraphs(text) {
 }
 
 /** 후처리: 본문에 혼입된 메타 태그/마크다운 헤더 제거 */
-function stripMetaTags(content) {
+function stripMetaTags(content, { repair = true } = {}) {
   if (!content) return content;
   let cleaned = content;
 
@@ -868,11 +545,8 @@ function stripMetaTags(content) {
   // 장르 지침 / 스타일 지침 라인 제거
   cleaned = cleaned.replace(/(?:^|\n)\s*\[(?:장르|Style|POV|말투|대화)[^\]]*\][^\n]*/gim, "");
 
-  // 반복 검출 및 제거 (단락 통째 반복, 첫 문장 중복, 단어 단독 라인)
-  cleaned = detectAndFixRepetition(cleaned);
-
-  // 감정 '쿵' 표현 직접 치환 (QC 재시도 대신 결정적 후처리)
-  cleaned = replaceKungExpressions(cleaned);
+  // 반복 검출 및 제거 (단락 통째 반복, 첫 문장 중복, 단어 단독 라인) — 이음새가 없는 단일 집필 본문엔 생략
+  if (repair) cleaned = detectAndFixRepetition(cleaned);
 
   // 연속 빈 줄 정리 (3줄 이상 → 2줄)
   cleaned = cleaned.replace(/\n{3,}/g, "\n\n");
@@ -950,63 +624,15 @@ async function summarizeStepContent(content, systemPrompt, isNovel) {
     "본문:",
     content || ""
   ].join("\n");
-  // 요약은 단순 추출 작업 — flash 모델로 충분
-  const FLASH_MODEL_INDEX = 2;
   for (let attempt = 0; attempt < 2; attempt++) {
-    const result = await callGemini(systemPrompt, prompt, 0.2 - attempt * 0.1, isNovel, FLASH_MODEL_INDEX);
+    const result = await callGemini(systemPrompt, prompt, 0.2 - attempt * 0.1, isNovel);
     const text = (result.content || "").trim();
     if (validateOutput(text, "ko").valid) return text;
   }
-  const result = await callGemini(systemPrompt, prompt, 0.1, isNovel, FLASH_MODEL_INDEX);
+  const result = await callGemini(systemPrompt, prompt, 0.1, isNovel);
   return (result.content || "").trim();
 }
 
-
-async function generateStaticContext(systemPrompt, topic, title, genre, isNovel, isSeries = false) {
-  if (!isNovel) {
-    return { title: "", synopsis: "", characterSheet: "", settingSheet: "" };
-  }
-  const seriesNote = isSeries
-    ? " (이 작품은 연재 시리즈이므로, 시놉시스는 전체 서사 골격만 잡고 결말을 드러내지 마라. 1화에서 시작할 이야기의 씨앗과 갈등의 가능성만 제시하라.)"
-    : "";
-  const prompt = [
-    "다음 정보를 바탕으로 소설의 고정 정보를 만들어라.",
-    "출력 형식은 반드시 아래 구조를 지켜라 (각 항목 이름은 영어로, 내용은 한국어로):",
-    "",
-    "Title:",
-    `- ${title ? `"${title}" (사용자 제공 제목이므로 그대로 사용)` : "독자의 호기심을 자극하는 매력적인 소설 제목 (15자 이내, 장르·주제를 반영)"}`,
-    "",
-    "Synopsis:",
-    `- 5~7문장 분량의 전체 시놉시스${seriesNote}`,
-    "",
-    "Character Sheet:",
-    "- 이름: (고유명사)",
-    "  성격: (핵심 성격 2~3가지)",
-    "  버릇/특이한 행동: (캐릭터별 고유한 습관, 말투, 몸짓, 반복되는 행동 등. 있다면 반드시 기재하고 각 단계에서 일관되게 반영하라)",
-    "  절대 유지 조건: (이름/성격/버릇·특이한 행동은 절대 변경 금지)",
-    "",
-    "Setting Sheet:",
-    "- 시대배경: (연대, 시대적 분위기, 역사적 맥락 등)",
-    "- 장소배경: (주요 무대가 되는 장소들, 지역 특성, 분위기)",
-    "- (판타지/SF 등이면) 세계관 규칙: (마법/기술/사회 체계 등 일관되게 유지할 규칙)",
-    "- 배경은 절대 변경 금지. 각 단계에서 이 배경을 정확히 따르라.",
-    "",
-    "한글, 공백, 기본 문장부호, 숫자만 사용하라. 러시아어·한자·일본어 등 다른 언어를 절대 사용하지 마라.",
-    `주제: ${topic || ""}`,
-    genre ? `장르: ${genre}` : ""
-  ].filter(Boolean).join("\n");
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const result = await callGemini(systemPrompt, prompt, 0.6 - attempt * 0.1, true);
-    const text = (result.content || "").trim();
-    if (validateOutput(text, "ko").valid) {
-      const parsed = parseStaticContext(text);
-      return parsed;
-    }
-  }
-  const result = await callGemini(systemPrompt, prompt, 0.5, true);
-  const text = (result.content || "").trim();
-  return parseStaticContext(text);
-}
 
 function parseStaticContext(text) {
   const titleMatch = text.match(/Title:\s*[-·]?\s*["「]?([^"「\n」"]+)["」"]?/i);
@@ -1059,7 +685,7 @@ function isRetryableWithFallback(error) {
 }
 
 // Gemini API 호출 함수 (폴백 체인 지원)
-async function callGemini(systemPrompt, userPrompt, temperature = 0.75, isNovel = false, modelIndex = 0, maxTokens = null) {
+async function callGemini(systemPrompt, userPrompt, temperature = 0.75, isNovel = false, modelIndex = 0, maxTokens = null, opts = {}) {
   if (!GEMINI_API_KEY) {
     throw new Error("Gemini API 키가 설정되지 않았습니다.");
   }
@@ -1092,6 +718,7 @@ async function callGemini(systemPrompt, userPrompt, temperature = 0.75, isNovel 
     if (isNovel) {
       generationConfig.topP = 0.85;
     }
+    applyThinkingConfig(modelName, generationConfig, opts.thinkingLevel);
 
     const result = await model.generateContent({
       contents: [{ role: "user", parts: [{ text: userPrompt }] }],
@@ -1113,15 +740,17 @@ async function callGemini(systemPrompt, userPrompt, temperature = 0.75, isNovel 
 
       if (hasNext) {
         logger.warn(`[Gemini API] 빈 응답 → 대체 모델로 재시도: ${MODEL_FALLBACK_CHAIN[modelIndex + 1]}`);
-        return callGemini(systemPrompt, userPrompt, temperature, isNovel, modelIndex + 1, maxTokens);
+        return callGemini(systemPrompt, userPrompt, temperature, isNovel, modelIndex + 1, maxTokens, opts);
       }
 
       throw new Error('생성된 내용이 없습니다. 주제나 키워드를 바꿔서 다시 시도해주세요.');
     }
 
-    logger.info(`[Gemini API] ✅ 성공! 사용 모델: ${modelName} (응답 길이: ${text.length}자)`);
+    const finishReason = response.candidates?.[0]?.finishReason;
+    const usage = response.usageMetadata || {};
+    logger.info(`[Gemini API] ✅ 성공! 사용 모델: ${modelName} (응답 길이: ${text.length}자, 종료: ${finishReason}, 생각/출력 토큰: ${usage.thoughtsTokenCount || 0}/${usage.candidatesTokenCount || 0})`);
 
-    return { content: text };
+    return { content: text, finishReason };
   } catch (error) {
     const status = getErrorStatus(error);
     logger.error(`[Gemini API] 호출 실패 (모델: ${modelName}):`, error.message);
@@ -1129,41 +758,15 @@ async function callGemini(systemPrompt, userPrompt, temperature = 0.75, isNovel 
     if (hasNext && isRetryableWithFallback(error)) {
       const nextModel = MODEL_FALLBACK_CHAIN[modelIndex + 1];
       logger.warn(`[Gemini API] 대체 모델로 재시도: ${nextModel} (status: ${status})`);
-      return callGemini(systemPrompt, userPrompt, temperature, isNovel, modelIndex + 1, maxTokens);
+      return callGemini(systemPrompt, userPrompt, temperature, isNovel, modelIndex + 1, maxTokens, opts);
     }
 
     throw error;
   }
 }
 
-const MAX_LANGUAGE_RETRIES = 3;
-const TEMPERATURE_DECREMENT = 0.1;
-const MIN_TEMPERATURE = 0.2;
-
-// ─────────────────────────────────────────────────────────────
-// QC 임계값 상수 (추후 Firebase Remote Config로 외부화 예정)
-// ─────────────────────────────────────────────────────────────
+// 반복 검출 임계값 (detectAndFixRepetition)
 const QC_THRESHOLDS = {
-  endingDiversity: {
-    hadEottaLimit:            1,  // '~었었다/았었다' 이 횟수 이상 → violation 1개
-    formalConsecutiveLimit:   3,  // 단정체(기본): 연속 같은 어미 한도
-    friendlyConsecutiveLimit: 4,  // 친근체(friendly): 연속 같은 어미 한도
-    violationRetryThreshold:  3,  // violation 누적 이 수 이상 → 재시도
-  },
-  simile: {
-    windowSize:    5000,  // 기준 글자 수 (이 글자 수당 maxPerWindow회)
-    maxPerWindow:     5,  // windowSize자당 허용 최대 직유 횟수
-    logOverMin:       4,  // 초과 이 수 이상: warn 로그
-    retryOverMin:     8,  // 초과 이 수 이상: 재시도
-  },
-  expressionRepeat: {
-    minPhraseLen:    4,  // 검출 대상 최소 글자 수
-    maxPhraseLen:   10,  // 검출 대상 최대 글자 수
-    minKorChars:     3,  // 구간 내 한글 최소 포함 글자 수
-    repeatThreshold: 3,  // 이 횟수 이상 반복 시 위반
-    minTextLen:    200,  // 텍스트가 이 길이 미만이면 검사 생략
-    // kungRepeatThreshold 제거 — '쿵' 표현은 QC 재시도 대신 replaceKungExpressions 후처리로 전환
-  },
   repetition: {
     tailSimilarity:           0.75,  // B-3/B-4: 문장 단위 유사도 임계값
     maxTailSentences:            8,  // B-3/B-4: 탐색 최대 문장 수 (성능 상한)
@@ -1173,279 +776,81 @@ const QC_THRESHOLDS = {
   },
 };
 
-// 감정 '쿵' 표현 후처리 대체 표현 풀
-// friendly(어/어요) / formal(다) 두 세트 — 원문 어미 감지 후 선택
-const KUNG_ALTERNATIVES = {
-  friendly: [
-    "숨이 턱 막혔어.",
-    "발이 바닥에 붙은 것 같았어.",
-    "눈앞이 하얘지는 것 같았어.",
-    "손끝이 싸늘해지는 걸 느꼈어.",
-    "등줄기가 서늘해졌어.",
-    "입술이 굳어버렸어.",
-    "온몸이 얼어붙는 것 같았어.",
-    "귓가에 아무 소리도 들리지 않았어.",
-    "목구멍이 바짝 마르는 것 같았어.",
-    "두 발이 바닥에 뿌리를 내린 것 같았어.",
-  ],
-  formal: [
-    "숨이 턱 막혔다.",
-    "발이 바닥에 붙은 것 같았다.",
-    "눈앞이 하얘지는 것 같았다.",
-    "손끝이 싸늘해지는 걸 느꼈다.",
-    "등줄기가 서늘해졌다.",
-    "입술이 굳어버렸다.",
-    "온몸이 얼어붙는 것 같았다.",
-    "귓가에 아무 소리도 들리지 않았다.",
-    "목구멍이 바짝 마르는 것 같았다.",
-    "두 발이 바닥에 뿌리를 내린 것 같았다.",
-  ],
-};
+// 본문 집필은 생각을 충분히 하게 둔다 (실측: 3.8 Flash high로 6~7천 자 약 45초)
+const STORY_THINKING_LEVEL = "high";
 
-// 감정 '쿵' 표현 후처리 직접 치환
-// - QC 재시도 대신 항상 동작하는 결정적 치환 (MAX_LANGUAGE_RETRIES 소진 후 통과 문제 해결)
-// - 원문 어미("다." vs 그 외) 감지 → 말투 맞는 대체 표현 풀 선택
-// - 쿵쿵/쿵쾅/쿵탕(의태어) 제외
-// - 단락 구조(이중 개행) 보존
-function replaceKungExpressions(text) {
-  if (!text) return text;
-
-  const kungRegex = /심장[이가]?\s*쿵|가슴[이가]?\s*쿵|쿵[,\s]*하고|쿵[,\s]*내려|쿵[,\s]*울리|쿵[,\s]*떨어/;
-  let replacedCount = 0;
-
-  // 대체 표현 순서를 전역적으로 순환 (같은 텍스트 내 반복 방지)
-  const counters = { friendly: 0, formal: 0 };
-
-  const processedParas = text.split(/\n\n+/).map(para => {
-    const sentences = para.split(/(?<=[.!?…])\s+/);
-    const resultSents = sentences.map(sentence => {
-      const m = sentence.match(kungRegex);
-      // 문장 전체에 의태어(쿵쿵/쿵쾅/쿵탕)가 있으면 치환 제외 — m[0]만 보면 "심장이 쿵" 매치가 "쿵쿵" 포함 여부를 못 잡음
-      if (!m || /쿵쿵|쿵쾅|쿵탕/.test(sentence)) return sentence;
-
-      // 원문 어미 감지: "다."로 끝나면 formal, 그 외 friendly
-      const tone = /다[.!]?\s*$/.test(sentence.trim()) ? "formal" : "friendly";
-      const pool = KUNG_ALTERNATIVES[tone];
-      const alt = pool[counters[tone] % pool.length];
-      counters[tone]++;
-      replacedCount++;
-
-      logger.info(`[kung-replace] [${tone}] "${sentence.slice(0, 50).trim()}" → "${alt}"`);
-      return alt;
-    });
-    return resultSents.join(" ");
-  });
-
-  if (replacedCount > 0) {
-    logger.warn(`[kung-replace] 감정 '쿵' 표현 ${replacedCount}개 직접 치환 완료`);
-  }
-
-  return processedParas.join("\n\n");
-}
-
-// Step 7: 어미 다양성 검증
-// - 대화문(따옴표·낫표) 제거 후 서술 텍스트만 검사
-// - '~었었다/았었다' 1회 이상, 연속 어미(말투별 한도) 각각 violation 누적
-// - violation이 violationRetryThreshold 이상 → 재시도, 미만 → warn 로그
-function checkEndingDiversity(text, speechTone = null) {
-  if (!text) return { valid: true };
-
-  const {
-    hadEottaLimit,
-    formalConsecutiveLimit,
-    friendlyConsecutiveLimit,
-    violationRetryThreshold,
-  } = QC_THRESHOLDS.endingDiversity;
-
-  // 대화문 제거 (큰따옴표, 작은따옴표, 낫표)
-  const narrative = text.replace(/"[^"]*"|'[^']*'|「[^」]*」|『[^』]*』/g, '');
-
-  const violations = [];
-
-  // 위반 ①: '~었었다/았었다' 오남용
-  const hadEottaCount = (narrative.match(/[았었]었/g) || []).length;
-  if (hadEottaCount >= hadEottaLimit) {
-    violations.push(`'~었었다' 오남용 ${hadEottaCount}회`);
-  }
-
-  // 위반 ②: 연속 같은 어미 (말투별 한도)
-  const limit = speechTone === 'friendly' ? friendlyConsecutiveLimit : formalConsecutiveLimit;
-  const sentences = narrative
-    .split(/(?<=[.!?…])\s+/)
-    .map(s => s.trim())
-    .filter(s => s.length > 4);
-
-  for (let i = 0; i <= sentences.length - limit; i++) {
-    const endings = Array.from({ length: limit }, (_, k) => {
-      const s = sentences[i + k].replace(/[.!?…"'\s]+$/, '');
-      return s.slice(-3);
-    });
-    if (endings[0].length > 1 && endings.every(e => e === endings[0])) {
-      violations.push(`어미 ${limit}회 연속: '${endings[0]}'`);
-      i += limit - 1; // 겹침 방지
-    }
-  }
-
-  if (violations.length >= violationRetryThreshold) {
-    return { valid: false, reason: violations.join(' / ') };
-  }
-  if (violations.length > 0) {
-    logger.warn(`[QC-ending] 어미 경고 (${violations.join(' / ')}) → 로그만`);
-  }
-  return { valid: true };
-}
-
-// Step 8: 한국어 자연스러움 검증 (경고 로그만, 재시도 없음)
-function warnKoreanNaturalness(text, tag = '') {
-  if (!text) return;
-  // '~의' 연속 과용: 짧은 범위 내 3회 이상
-  if (/의[^.!?…\n]{0,18}의[^.!?…\n]{0,18}의/.test(text)) {
-    logger.warn(`[KO-QC${tag}] '~의' 연속 과용 감지`);
-  }
-  // 이중 피동: 되어지/아지다 계열
-  if (/되어지|되어졌|아지다|어지다/.test(text)) {
-    logger.warn(`[KO-QC${tag}] 이중 피동 패턴 감지`);
-  }
-}
-
-// Step 9: 직유법 빈도 검증
-// - windowSize자당 maxPerWindow회 초과 시 로그/재시도
-// - 초과 logOverMin 이상 → warn 로그, retryOverMin 이상 → { valid: false }
-function checkSimileFrequency(text) {
-  if (!text || text.length < QC_THRESHOLDS.simile.windowSize / 10) return { valid: true };
-
-  const { windowSize, maxPerWindow, logOverMin, retryOverMin } = QC_THRESHOLDS.simile;
-
-  const simileCount = (text.match(/듯[이나도]?(?=\s|[.,!?…]|$)|듯했|듯한|듯하|처럼|같[은이아](?=\s|[.,!?…]|$)|같았|같더|것\s*같|마치\s/g) || []).length;
-  const normalizedCount = Math.round((simileCount / text.length) * windowSize);
-  const overCount = Math.max(0, normalizedCount - maxPerWindow);
-
-  if (overCount >= retryOverMin) {
-    return { valid: false, reason: `직유법 과다 (약 ${normalizedCount}회/${windowSize}자, ${overCount}회 초과)` };
-  }
-  if (overCount >= logOverMin) {
-    logger.warn(`[QC-simile] 직유법 다소 과다 약 ${normalizedCount}회/${windowSize}자 (${overCount}회 초과) → 로그만`);
-  }
-  return { valid: true };
-}
-
-// Step 10: 표현 레벨 반복 검출
-// - minPhraseLen~maxPhraseLen 글자 구간 중 한글 minKorChars자 이상 포함된 구간이
-//   repeatThreshold회 이상 반복되면 위반 (하위 문자열 포함 관계는 긴 것으로 대표)
-function checkExpressionRepeat(text, overrideThreshold = null) {
-  if (!text || text.length < QC_THRESHOLDS.expressionRepeat.minTextLen) return { valid: true };
-
-  const { minPhraseLen, maxPhraseLen, minKorChars } = QC_THRESHOLDS.expressionRepeat;
-  const repeatThreshold = overrideThreshold !== null ? overrideThreshold : QC_THRESHOLDS.expressionRepeat.repeatThreshold;
-  const puncEdge = /^[\s\n.,!?…"'『』「」()[\]]+|[\s\n.,!?…"'『』「」()[\]]+$/;
-
-  const phraseCounts = new Map();
-  for (let len = minPhraseLen; len <= maxPhraseLen; len++) {
-    for (let i = 0; i <= text.length - len; i++) {
-      const phrase = text.slice(i, i + len);
-      if ((phrase.match(/[가-힣]/g) || []).length < minKorChars) continue;
-      if (puncEdge.test(phrase)) continue;
-      phraseCounts.set(phrase, (phraseCounts.get(phrase) || 0) + 1);
-    }
-  }
-
-  // 반복 횟수 초과 구간 추출, 긴 것 우선 — 하위 포함 관계 제거
-  const candidates = [...phraseCounts.entries()]
-    .filter(([, c]) => c >= repeatThreshold)
-    .sort((a, b) => b[0].length - a[0].length || b[1] - a[1]);
-
-  const result = [];
-  for (const [phrase, count] of candidates) {
-    if (!result.some(([p]) => p.includes(phrase))) {
-      result.push([phrase, count]);
-    }
-  }
-
-  if (result.length > 0) {
-    const examples = result.slice(0, 3).map(([p, c]) => `'${p}'(${c}회)`).join(', ');
-    return { valid: false, reason: `표현 반복: ${examples}` };
-  }
-
-  // '쿵' 표현은 replaceKungExpressions 후처리로 전환 — 여기서는 검사하지 않음
-
-  return { valid: true };
-}
-
-// 단계별 생성 함수 (언어 오염 시 temperature 낮춰 재시도)
-async function generateStep({
-  systemPrompt,
-  topic,
-  currentStep,
-  previousStorySummary,
-  lastParagraph,
-  synopsis,
-  characterSheet,
-  settingSheet,
-  temperature,
-  isNovel,
-  title,
-  stepMeta = null,
-  maxTokens = null,
-  language = "ko",
-  speechTone = null
-}) {
-  const userPrompt = buildStepPrompt({
-    topic,
-    currentStep,
-    previousStorySummary,
-    lastParagraph,
-    synopsis,
-    characterSheet,
-    settingSheet,
-    isNovel,
-    title,
-    stepMeta,
-    speechTone
-  });
-
-  let currentTemp = temperature;
-  let lastContent = "";
-
-  for (let attempt = 0; attempt < MAX_LANGUAGE_RETRIES; attempt++) {
-    const result = await callGemini(systemPrompt, userPrompt, currentTemp, isNovel, 0, maxTokens);
-    lastContent = (result.content || "").trim();
-
-    // 빈 응답 재시도 (1회)
-    if (!lastContent && attempt < MAX_LANGUAGE_RETRIES - 1) {
-      logger.warn(`[generateStep] 빈 응답, 재시도 ${attempt + 1}/${MAX_LANGUAGE_RETRIES}`);
-      currentTemp = Math.max(MIN_TEMPERATURE, currentTemp - TEMPERATURE_DECREMENT);
+// 한 번의 호출로 본문 전체 집필. 언어 오염(한자·외국 문자)이나 한도 초과로 잘리면 1회 재시도.
+async function writeStory(system, user, maxTokens) {
+  let text = "";
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const result = await callGemini(system, user, undefined, true, 0, maxTokens, { thinkingLevel: STORY_THINKING_LEVEL });
+    // '소지(素地)'처럼 괄호 안에 병기한 한자는 지우고 검사
+    const candidate = (result.content || "").replace(/\s*\([一-鿿]+\)/g, "").trim();
+    // 잘린 본문보다는 직전의 온전한 본문이 낫다 (재시도도 잘리면 더 긴 쪽 사용)
+    if (candidate.length > text.length || result.finishReason !== "MAX_TOKENS") text = candidate;
+    if (result.finishReason === "MAX_TOKENS") {
+      logger.warn(`[writeStory] 출력 한도 초과로 잘림 (${candidate.length}자) → 재시도 ${attempt + 1}`);
       continue;
     }
-
-    const validation = validateOutput(lastContent, language);
-    if (validation.valid) {
-      const cleaned = stripMetaTags(lastContent);
-      if (isNovel) {
-        // 소설 전용 QC (어미·직유·표현반복)
-        const endingCheck = checkEndingDiversity(cleaned, speechTone);
-        const simileCheck = checkSimileFrequency(cleaned);
-        const exprCheck   = checkExpressionRepeat(cleaned);
-        // 표현 반복이 심하면 해당 단계를 1회 재생성 (마지막 시도는 제외 — 무한/과비용 방지)
-        if (!exprCheck.valid && attempt < MAX_LANGUAGE_RETRIES - 1) {
-          logger.warn(`[generateStep] 표현 반복 감지 → 재생성 ${attempt + 1}회 (${exprCheck.reason})`);
-          currentTemp = Math.max(MIN_TEMPERATURE, currentTemp - TEMPERATURE_DECREMENT);
-          continue;
-        }
-        const qcWarnings = [endingCheck.reason, simileCheck.reason, exprCheck.reason].filter(Boolean);
-        if (qcWarnings.length > 0) {
-          logger.warn(`[generateStep] QC 경고: ${qcWarnings.join(' | ')}`);
-        }
-      }
-      warnKoreanNaturalness(cleaned, `[${currentStep?.name || ''}]`);
-      return trimToLastSentence(cleaned);
-    }
-
-    logger.warn(`[generateStep] 언어 오염 감지 (${validation.reason}), 재시도 ${attempt + 1}/${MAX_LANGUAGE_RETRIES} (temp: ${currentTemp} → ${Math.max(MIN_TEMPERATURE, currentTemp - TEMPERATURE_DECREMENT)})`);
-    currentTemp = Math.max(MIN_TEMPERATURE, currentTemp - TEMPERATURE_DECREMENT);
+    const validation = validateOutput(text, "ko");
+    if (validation.valid) break;
+    logger.warn(`[writeStory] 언어 오염 감지 (${validation.reason}) → 재시도 ${attempt + 1}`);
   }
+  return text;
+}
 
-  logger.warn(`[generateStep] ${MAX_LANGUAGE_RETRIES}회 재시도 후에도 언어 오염. 마지막 출력 반환`);
-  return trimToLastSentence(stripMetaTags(lastContent));
+function cleanPart(text) {
+  return removeDuplicateParagraphs(stripMetaTags(text, { repair: false }));
+}
+
+// 구분 기호로 파트를 나눈다. 개수가 어긋나면 분량 비율로 문단을 배분 (마지막 파트가 결말이 되도록).
+function splitIntoParts(text, partNames) {
+  const chunks = text.split(new RegExp(`\\s*\\n\\s*${PART_MARKER}\\s*\\n\\s*`))
+    .map((s) => cleanPart(s.split(PART_MARKER).join("")))
+    .filter(Boolean);
+  if (chunks.length === partNames.length) {
+    return chunks.map((content, i) => ({ name: partNames[i], content }));
+  }
+  logger.warn(`[splitIntoParts] 구분 ${chunks.length}개 ≠ ${partNames.length}개 — 분량 비율로 배분`);
+  const paras = chunks.join("\n\n").split(/\n{2,}/).filter((p) => p.trim());
+  const total = paras.reduce((n, p) => n + p.length, 0) || 1;
+  const buckets = partNames.map((name) => ({ name, paras: [] }));
+  let acc = 0;
+  for (const p of paras) {
+    const idx = Math.min(partNames.length - 1, Math.floor((acc / total) * partNames.length));
+    buckets[idx].paras.push(p);
+    acc += p.length;
+  }
+  return buckets
+    .filter((b) => b.paras.length > 0)
+    .map((b) => ({ name: b.name, content: b.paras.join("\n\n") }));
+}
+
+// 완성된 본문에서 이어쓰기·결말 다시 쓰기용 고정 정보(시놉시스·인물·배경)를 뽑는다
+async function extractStoryMemory(content, { title, isSeries }) {
+  const prompt = [
+    "아래 소설 본문을 읽고, 이어쓰기와 결말 다시 쓰기에 참고할 고정 정보를 정리하라.",
+    "형식을 반드시 지켜라 (항목 이름은 영어, 내용은 한국어):",
+    "",
+    title ? null : "Title:\n- 본문에 어울리는 제목 (15자 이내)\n",
+    "Synopsis:",
+    isSeries
+      ? "- 지금까지의 전개와 앞으로 이어질 갈등의 방향 (5~7문장, 결말을 확정하지 말 것)"
+      : "- 전체 줄거리 (5~7문장)",
+    "",
+    "Character Sheet:",
+    "- 인물별로 이름, 성격, 말투·버릇, 다른 인물과의 관계",
+    "",
+    "Setting Sheet:",
+    "- 시대, 장소, (있다면) 세계관 규칙",
+    "",
+    "본문에 없는 내용을 지어내지 마라.",
+    "",
+    "본문:",
+    content
+  ].filter((l) => l !== null).join("\n");
+  const result = await callGemini(EDITOR_SYSTEM, prompt, undefined, true, 0, 3000);
+  return parseStaticContext((result.content || "").trim());
 }
 
 // 책 생성 함수
@@ -1466,200 +871,83 @@ exports.generateBookAI = onCall(
         throw new HttpsError("failed-precondition", "Gemini API 키가 설정되지 않았습니다.");
       }
 
-      const { category, subCategory, genre, keywords, isSeries, previousContext, endingStyle, title, selectedTone, selectedMood, selectedPOV, selectedSpeechTone, selectedDialogueRatio, appId, essayNarrator, essayAngle, selfHelpAudience, humanitiesStartingPoint, plotType } = request.data;
+      const { category, subCategory, genre, keywords, isSeries, previousContext, endingStyle, title, selectedTone, selectedMood, selectedPOV, selectedSpeechTone, appId, essayNarrator, essayAngle, selfHelpAudience, humanitiesStartingPoint, plotType } = request.data;
 
       const uid = request.auth.uid;
       progressRef = (appId && uid)
         ? adminDb.doc(`artifacts/${appId}/users/${uid}/generationProgress/current`)
         : null;
+      const setProgress = (stepName, stepIndex, totalSteps) => {
+        if (progressRef) progressRef.set({ status: "writing", stepName, stepIndex, totalSteps, updatedAt: admin.firestore.FieldValue.serverTimestamp() }).catch(() => {});
+      };
 
       // 소설류 여부 확인
       const isNovel = category === "webnovel" || category === "novel" || category === "series";
-      const temperature = isNovel ? getNovelTemperature(category, subCategory, genre) : 0.5;
 
-      // 로맨스 전개 유형: 선택값 or 미선택 시 무작위(자동 다양화). systemPrompt 생성 전에 한 번만 확정해 시놉시스+전 단계에 동일 적용 → 오해→화해 골격 수렴 방지.
+      // 로맨스 전개 유형: 선택값 or 미선택 시 무작위(자동 다양화) → 오해→화해 골격 수렴 방지.
       const romancePlotArchetype = isNovel ? resolveRomancePlotArchetype(genre, plotType) : null;
       const plotGuide = buildRomancePlotGuide(romancePlotArchetype);
       if (romancePlotArchetype) {
         logger.info(`[generateBookAI] 로맨스 전개유형: ${romancePlotArchetype.id} (${plotType ? "선택" : "랜덤"})`);
       }
 
-      // 시스템 프롬프트
-      const systemPrompt = buildSystemPrompt({
+      const requestedTitle = (title || "").toString().trim().slice(0, 15);
+      const prevSummary = (previousContext || "").toString().trim();
+      const { system, user, parts, conclusionId, structureId } = buildBookPrompt({
         isNovel,
+        isSeries: !!isSeries,
         category,
         subCategory,
         genre,
-        isSeries: isSeries || false,
-        plotGuide,
+        keywords,
+        title: requestedTitle,
         endingStyle,
         selectedTone,
         selectedMood,
         selectedPOV,
         selectedSpeechTone,
-        selectedDialogueRatio,
-        essayNarrator: essayNarrator || null,
-        essayAngle: essayAngle || null,
-        selfHelpAudience: selfHelpAudience || null,
-        humanitiesStartingPoint: humanitiesStartingPoint || null
+        essayNarrator,
+        essayAngle,
+        selfHelpAudience,
+        humanitiesStartingPoint,
+        plotGuide,
+        previousContext: prevSummary
       });
+      if (conclusionId) logger.info(`[generateBookAI] 비소설 결말 유형: ${conclusionId}`);
+      if (structureId) logger.info(`[generateBookAI] 서술 구조: ${structureId}`);
 
-      // 단계 정의 (시리즈 1화는 훅으로 끝나게, 단편/비시리즈는 5단계)
-      const steps = isNovel
-        ? (isSeries
-          ? [
-            { name: "시작",     instruction: "주인공과 배경을 매력적으로 묘사하세요. 독자가 이야기 세계에 빠져들 수 있도록 오감을 동원해 생생하게 그려내세요. 주인공의 일상, 성격, 주변 인물을 자연스럽게 보여주세요.", maxTokens: 6000, targetChars: 2000, accumulatedAfter: 2000, totalChars: 5000, role: "세계와 주인공 소개. 사건은 아직 발생하지 않음. 독자가 세계에 발을 딛는 단계.", nextStepName: "사건과 훅" },
-            { name: "사건과 훅", instruction: "평온하던 일상을 깨뜨리는 '사건(Inciting Incident)'을 발생시키세요. 주인공에게 모험이나 문제가 다가오는 장면을 보여주세요. [중요] 사건을 해결하지 말고, 주인공이 모험을 떠나거나 문제에 직면하는 순간에서 멈추세요. 마지막 문장은 다음 화가 궁금해서 미치게 만드는 절단신공으로 끝내세요.", maxTokens: 8192, targetChars: 3000, accumulatedAfter: 5000, totalChars: 5000, role: "갈등 발화. 절단신공으로 마무리. 해결하지 말 것.", nextStepName: null }
-          ]
-          : [
-            { name: "발단", instruction: "스토리의 시작. 배경과 분위기를 감각적으로 묘사하고, 주인공을 자연스럽게 등장시키세요. 독자가 이 세계에 발을 딛는 느낌을 주세요.", maxTokens: 2000, targetChars: 600,  accumulatedAfter: 600,  totalChars: 6000, role: "배경·분위기 설정, 주인공 등장. 사건은 아직 시작 안 함.", nextStepName: "전개" },
-            { name: "전개", instruction: "사건을 본격적으로 전개하고 갈등의 씨앗을 심으세요. 인물 간 관계와 긴장감을 구축하세요. 독자가 '이 다음엔 어떻게 되지?'라고 궁금해하게 만드세요.", maxTokens: 3000, targetChars: 1200, accumulatedAfter: 1800, totalChars: 6000, role: "갈등 씨앗만 심을 것. 폭발은 다음 단계에 양보.", nextStepName: "위기" },
-            { name: "위기", instruction: "갈등을 심화시키고 긴장감을 최대로 높이세요. 주인공의 내면 갈등과 외부 압박을 동시에 보여주세요. 독자가 손에 땀을 쥐게 하세요.", maxTokens: 3500, targetChars: 1500, accumulatedAfter: 3300, totalChars: 6000, role: "갈등 심화. 절정 직전까지 끌어올리되 결정적 폭발은 절정에 양보.", nextStepName: "절정" },
-            { name: "절정", instruction: "갈등을 최고조로 끌어올리고 결정적 전환점을 만드세요. 가장 핵심적이고 감동적인 장면입니다. 행동, 대화, 감정을 모두 쏟아부으세요.", maxTokens: 4000, targetChars: 1800, accumulatedAfter: 5100, totalChars: 6000, role: "결정적 전환점. 가장 길고 가장 중요한 단계. 모든 걸 쏟아부을 것.", nextStepName: "결말" },
-            { name: "결말", instruction: "갈등을 해소하고 여운을 남기세요. 서두르지 말고, 인물의 변화와 감정의 착지를 충분히 보여주세요. 독자가 책을 덮은 뒤에도 생각나는 마지막을 만드세요.", maxTokens: 6000, targetChars: 1500, accumulatedAfter: 6600, totalChars: 6600, role: "갈등 해소 착지. 새 사건 도입 금지. 여운 남는 마지막 문장.", nextStepName: null }
-          ])
-        : [
-          { name: "서론",  instruction: "독자의 호기심을 자극하는 질문이나 장면으로 시작하세요. 주제를 자연스럽게 끌어내되, '이 글은 ~에 대한 것입니다' 같은 직접 선언은 피하세요.", maxTokens: 2400, targetChars: 800,  accumulatedAfter: 800,  totalChars: 3500, role: "독자 호기심 유발. 주제 자연스럽게 도입.", nextStepName: "본론 1" },
-          { name: "본론 1", instruction: "주제에 대한 깊이 있는 통찰을 구체적 사례·경험·비유와 함께 전개하세요. 추상적 설명 대신 독자가 눈앞에 그릴 수 있는 장면을 제시하세요.", maxTokens: 2700, targetChars: 900,  accumulatedAfter: 1700, totalChars: 3500, role: "핵심 통찰 + 구체적 사례. 추상 설명 금지.", nextStepName: "본론 2" },
-          { name: "본론 2", instruction: "새로운 관점, 반전된 시각, 또는 구체적 해결책을 제시하세요. 본론 1과 다른 각도에서 주제를 조명하되, 논리적으로 연결되게 하세요.", maxTokens: 3200, targetChars: 1050, accumulatedAfter: 2750, totalChars: 3500, role: "새 관점 또는 해결책. 본론 1과 다른 각도.", nextStepName: "결론" },
-          { name: "결론",  instruction: "핵심 메시지를 독자의 가슴에 남기세요. '결론적으로' 같은 형식적 표현 없이, 여운이 남는 문장으로 자연스럽게 마무리하세요.", maxTokens: 2100, targetChars: 700,  accumulatedAfter: 3450, totalChars: 3500, role: "핵심 메시지 착지. 형식적 결론 표현 금지.", nextStepName: null }
-        ];
-
-      // 비소설 결말·전개 다양화: 매번 '반전 시각 본론2 + 여운 질문 결말'로 굳는 수렴을 서버가 무작위로 깬다.
-      if (!isNovel) {
-        const conclusion = pickNonfictionConclusion();
-        const body2Mode = pickNonfictionBody2Mode();
-        const body2Step = steps.find((s) => s.name === "본론 2");
-        const conclusionStep = steps.find((s) => s.name === "결론");
-        if (body2Step) {
-          body2Step.instruction = `${body2Mode} 본론 1과 다른 각도에서 주제를 조명하되, 논리적으로 연결되게 하세요.`;
-          body2Step.role = "본론 1과 다른 각도로 전개(지정된 방식 준수).";
-        }
-        if (conclusionStep) {
-          conclusionStep.instruction = `${conclusion.guide} '결론적으로', '마지막으로' 같은 형식적 표현은 쓰지 마세요.`;
-          conclusionStep.role = `결론 유형(${conclusion.id})으로 착지. 형식적 결론 표현 금지.`;
-        }
-        logger.info(`[generateBookAI] 비소설 다양화 — 결말:${conclusion.id}`);
+      setProgress("본문 집필", 1, 2);
+      const raw = await writeStory(system, user, isNovel ? 12000 : 8000);
+      if (!raw) {
+        throw new Error("빈 응답이 반환되었습니다.");
       }
 
-      if (progressRef) {
-        progressRef.set({ status: "preparing", stepName: null, stepIndex: 0, totalSteps: 0, updatedAt: admin.firestore.FieldValue.serverTimestamp() }).catch(() => {});
-      }
+      const stepResults = splitIntoParts(raw, parts);
+      const last = stepResults[stepResults.length - 1];
+      if (last) last.content = trimToLastSentence(last.content);
+      const fullContent = stepResults.map((s) => s.content).join("\n\n");
 
-      let fullContent = "";
-      const topic = `${keywords || ""} ${genre || ""}`.trim();
-
-      const requestedTitle = (title || "").toString().trim().slice(0, 15);
-      const staticContext = await generateStaticContext(
-        systemPrompt,
-        topic,
-        requestedTitle,
-        genre,
-        isNovel,
-        isSeries
-      );
-      let storySummary = (previousContext || "").toString().trim();
-      let lastParagraph = "";
-      const stepResults = [];
-
-      // 단계별 생성
-      for (let i = 0; i < steps.length; i++) {
-        const step = steps[i];
-        const previousStorySummary = storySummary || "";
-
-        try {
-          const stepContent = await generateStep({
-            systemPrompt,
-            topic,
-            currentStep: step,
-            previousStorySummary,
-            lastParagraph,
-            synopsis: staticContext.synopsis,
-            characterSheet: staticContext.characterSheet,
-            settingSheet: staticContext.settingSheet,
-            temperature,
-            isNovel,
-            title: requestedTitle,
-            stepMeta: step.targetChars ? {
-              targetChars: step.targetChars,
-              accumulatedChars: (step.accumulatedAfter || 0) - (step.targetChars || 0),
-              totalChars: step.totalChars || 6600,
-              nextStepName: step.nextStepName || null,
-              role: step.role || null
-            } : null,
-            maxTokens: step.maxTokens || null,
-            speechTone: selectedSpeechTone || null
-          });
-
-          if (!stepContent || !stepContent.trim()) {
-            throw new Error("빈 응답이 반환되었습니다.");
-          }
-
-          if (progressRef) {
-            progressRef.set({ status: "writing", stepName: step.name, stepIndex: i + 1, totalSteps: steps.length, updatedAt: admin.firestore.FieldValue.serverTimestamp() }).catch(() => {});
-          }
-
-          const stepSummary = await summarizeStepContent(stepContent, systemPrompt, isNovel);
-          if (stepSummary) {
-            storySummary = storySummary ? `${storySummary}\n${stepSummary}` : stepSummary;
-          }
-          lastParagraph = extractLastSentences(stepContent, 5);
-
-          stepResults.push({
-            name: step.name,
-            content: stepContent.trim(),
-            summary: stepSummary
-          });
-
-          fullContent += stepContent + "\n\n";
-        } catch (error) {
-          logger.error(`[generateBookAI] 단계 실패: ${step.name}`, {
-            message: error?.message,
-            stack: error?.stack
-          });
-          throw error;
-        }
-      }
-
-      if (isNovel) {
-        // 소설 전용 전체 후처리
-        fullContent = detectAndFixRepetition(fullContent.trim());
-        fullContent = removeDuplicateParagraphs(fullContent);
-        fullContent = replaceKungExpressions(fullContent);
-
-        const fullSimileCheck = checkSimileFrequency(fullContent);
-        if (!fullSimileCheck.valid) {
-          logger.warn(`[generateBookAI] 전체 직유법 과다 — 재생성 불가, 로그만 기록 (${fullSimileCheck.reason})`);
-        }
-
-        const fullExprCheck = checkExpressionRepeat(fullContent);
-        if (!fullExprCheck.valid) {
-          logger.warn(`[generateBookAI] 전체 표현 반복 과다 — 재생성 불가, 로그만 기록 (${fullExprCheck.reason})`);
-        }
-      } else {
-        fullContent = fullContent.trim();
-        // 에세이 전용 표현 반복 경고 (threshold=2 — 소설보다 엄격)
-        const essayExprCheck = checkExpressionRepeat(fullContent, 2);
-        if (!essayExprCheck.valid) {
-          logger.warn(`[generateBookAI] 에세이 표현 반복 감지 — 로그만 기록 (${essayExprCheck.reason})`);
-        }
-      }
+      setProgress("마무리", 2, 2);
+      const [stepSummary, memory] = await Promise.all([
+        summarizeStepContent(fullContent, EDITOR_SYSTEM, isNovel),
+        isNovel
+          ? extractStoryMemory(fullContent, { title: requestedTitle, isSeries: !!isSeries })
+          : Promise.resolve({ title: "", synopsis: "", characterSheet: "", settingSheet: "" })
+      ]);
+      const storySummary = [prevSummary, stepSummary].filter(Boolean).join("\n");
 
       // 제목 결정: 사용자 입력 > AI 생성 > 키워드 기반 fallback
-      const finalTitle = requestedTitle || staticContext.title || `${keywords || "작품"} - ${genre || category}`;
-
-      // 요약 생성
-      const summary = fullContent.substring(0, 200) + "...";
+      const finalTitle = requestedTitle || memory.title || `${keywords || "작품"} - ${genre || category}`;
 
       return {
         title: finalTitle,
         content: fullContent,
-        summary: summary,
+        summary: fullContent.substring(0, 200) + "...",
         steps: stepResults,
-        storySummary: storySummary,
-        synopsis: staticContext.synopsis,
-        characterSheet: staticContext.characterSheet,
-        settingSheet: staticContext.settingSheet,
+        storySummary,
+        synopsis: memory.synopsis,
+        characterSheet: memory.characterSheet,
+        settingSheet: memory.settingSheet,
         plotType: romancePlotArchetype ? romancePlotArchetype.id : null
       };
     } catch (error) {
@@ -1712,10 +1000,8 @@ exports.generateSeriesEpisode = onCall(
         selectedMood,
         selectedPOV,
         selectedSpeechTone,
-        selectedDialogueRatio,
         endingStyle,
         recentCliffhangerTypes,
-        episodeNum,
         plotType
       } = request.data;
 
@@ -1723,8 +1009,6 @@ exports.generateSeriesEpisode = onCall(
         throw new HttpsError("invalid-argument", "필수 파라미터가 누락되었습니다.");
       }
 
-      const isNovel = true;
-      const temperature = getNovelTemperature(category, subCategory, genre);
       const isFinalize = continuationType === 'finalize';
 
       // 1화에서 확정된 전개 유형을 이어쓰기에도 유지 (로맨스 계열). 확정값 없으면 null → 미적용(랜덤 폴백 안 함).
@@ -1735,83 +1019,42 @@ exports.generateSeriesEpisode = onCall(
         ? selectCliffhangerType(recentCliffhangerTypes || [], genre || '')
         : null;
 
-      // 시스템 프롬프트
-      const systemPrompt = buildSystemPrompt({
-        isNovel: true,
+      // 장기 연재 시 누적 요약이 너무 길면 압축
+      const previousStorySummary = await compressCumulativeSummary(cumulativeSummary || "", EDITOR_SYSTEM, true);
+
+      const { system, user } = buildEpisodePrompt({
         category,
         subCategory,
         genre,
-        isSeries: true,
-        episodeType: isFinalize ? 'finalize' : 'continue',
+        keywords,
+        title: (title || "").toString().trim(),
+        synopsis,
+        characterSheet,
+        settingSheet,
+        storySummary: previousStorySummary,
+        lastScene: extractLastSentences(lastEpisodeContent || "", 10),
+        isFinalize,
         endingStyle: isFinalize ? (endingStyle || null) : null,
-        selectedTone: null,
+        cliffhangerType: chosenCliffhangerType,
         selectedMood,
-        selectedPOV: selectedPOV || null,
-        selectedSpeechTone: selectedSpeechTone || null,
-        selectedDialogueRatio: selectedDialogueRatio || null,
-        selectedCliffhangerType: chosenCliffhangerType,
+        selectedPOV,
+        selectedSpeechTone,
         plotGuide: seriesPlotGuide
       });
 
-      const topic = `${keywords || ""} ${genre || ""}`.trim();
-      const requestedTitle = (title || "").toString().trim();
-
-      const lastParagraph = extractLastSentences(lastEpisodeContent || "", 10);
-      // 장기 연재 시 누적 요약이 너무 길면 압축
-      const previousStorySummary = await compressCumulativeSummary(cumulativeSummary || "", systemPrompt, true);
-      // 시리즈 집필 단계별 지침 (Narrative Arc)
-      const step = isFinalize
-        ? {
-          name: "완결",
-          instruction: [
-            "지금까지 쌓아온 모든 갈등과 복선이 터지는 '절정(Climax)'을 묘사하라.",
-            "주인공이 최대 위기를 극복하거나 목표를 달성(또는 비극적으로 실패)하는 순간을 생생하게 그려라.",
-            "복선으로 깔아두었던 모든 떡밥을 자연스럽게 회수하라. 설명하지 말고 사건으로 보여라.",
-            "등장인물들의 변화와 후일담을 짧지만 임팩트 있게 보여주고, 독자에게 깊은 여운을 남기며 완결하라.",
-            "[분량: 공백 포함 약 5,000자 이상]"
-          ].join(" ")
-        }
-        : {
-          name: "다음 화",
-          instruction: [
-            "[절대 금지] 다시 자기소개하거나 배경을 처음부터 설명하지 마라. 직전 화의 마지막 장면에서 바로 이어가라.",
-            "이번 화에서 주인공이 맞닥뜨리는 새로운 시련, 딜레마, 예상 밖의 사건을 던져라.",
-            "문제를 너무 쉽게 해결하지 마라. 해결하면 더 큰 문제가 생기도록 상황을 꼬아라.",
-            "이번 화의 사건은 전체 서사에서 의미 있는 진전이어야 한다. 의미 없는 에피소드를 나열하지 마라.",
-            "마지막 문장은 독자가 다음 화를 참을 수 없게 만드는 '절단신공(Cliffhanger)'으로 끝내라.",
-            "[분량: 공백 포함 약 5,000자 이상]"
-          ].join(" ")
-        };
-
-      let stepContent = await generateStep({
-        systemPrompt,
-        topic,
-        currentStep: step,
-        previousStorySummary,
-        lastParagraph,
-        synopsis: synopsis || "",
-        characterSheet: characterSheet || "",
-        settingSheet: settingSheet || "",
-        temperature,
-        isNovel: true,
-        title: requestedTitle,
-        speechTone: selectedSpeechTone || null
-      });
-
-      if (!stepContent || !stepContent.trim()) {
+      const raw = await writeStory(system, user, 10000);
+      if (!raw) {
         throw new Error("빈 응답이 반환되었습니다.");
       }
+      const stepContent = trimToLastSentence(cleanPart(raw.split(PART_MARKER).join("")));
 
-      // 시리즈도 소설과 동일하게 반복/중복 후처리 적용 (기존엔 누락돼 있었음)
-      stepContent = removeDuplicateParagraphs(detectAndFixRepetition(stepContent.trim()));
-
-      const stepSummary = await summarizeStepContent(stepContent, systemPrompt, true);
+      const stepSummary = await summarizeStepContent(stepContent, EDITOR_SYSTEM, true);
       const updatedSummary = previousStorySummary
         ? `${previousStorySummary}\n${stepSummary}`
         : stepSummary;
 
       return {
-        content: stepContent.trim(),
+        content: stepContent,
         summary: stepSummary,
         cumulativeSummary: updatedSummary,
         isFinale: isFinalize,
@@ -2551,7 +1794,7 @@ exports.enhanceBook = onCall(
         const model = genAI.getGenerativeModel({
           model: modelName,
           systemInstruction: feat.system,
-          generationConfig: { temperature: 0.7, maxOutputTokens: 8192 },
+          generationConfig: applyThinkingConfig(modelName, { temperature: 0.7, maxOutputTokens: 8192 }),
         });
         const result = await model.generateContent(prompt);
         const text = result.response.text().trim();
@@ -2609,7 +1852,7 @@ exports.transformBookStyle = onCall(
         const model = genAI.getGenerativeModel({
           model: modelName,
           systemInstruction,
-          generationConfig: { temperature: 0.8, maxOutputTokens: 8192 },
+          generationConfig: applyThinkingConfig(modelName, { temperature: 0.8, maxOutputTokens: 8192 }),
         });
         const result = await model.generateContent(prompt);
         const text = result.response.text().trim();
@@ -2698,7 +1941,7 @@ ${guide}
         const model = genAI.getGenerativeModel({
           model: modelName,
           systemInstruction,
-          generationConfig: { temperature: 0.75, maxOutputTokens: 8192 },
+          generationConfig: applyThinkingConfig(modelName, { temperature: 0.75, maxOutputTokens: 8192 }),
         });
         const result = await model.generateContent(prompt);
         const text = result.response.text().trim();
