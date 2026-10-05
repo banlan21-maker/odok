@@ -2,7 +2,8 @@
 // 집필 완료 후 프리미엄 AI 표지 선택 모달
 import React, { useState } from 'react';
 import { Sparkles, Video, BookOpen, X, RefreshCw } from 'lucide-react';
-import { generatePremiumCover } from '../utils/aiCoverService';
+import { generatePremiumCover, DEFAULT_COVER_OPTIONS } from '../utils/aiCoverService';
+import CoverOptionsPicker from './CoverOptionsPicker';
 import OXQuizGame from './OXQuizGame';
 import { showRewardVideoAd } from '../utils/admobService';
 import { hasPremiumCover } from '../utils/bookCovers';
@@ -32,6 +33,8 @@ const PremiumCoverModal = ({
   const [loadingMsgIndex, setLoadingMsgIndex] = useState(0);
   const [error, setError] = useState(null);
   const [generatedCoverUrl, setGeneratedCoverUrl] = useState(null);
+  const [coverOptions, setCoverOptions] = useState(DEFAULT_COVER_OPTIONS);
+  const [showOptions, setShowOptions] = useState(false);
 
   const currentInk = userProfile?.ink ?? 0;
   const hasEnoughInk = currentInk >= COVER_INK_COST;
@@ -73,12 +76,7 @@ const PremiumCoverModal = ({
 
     const doGenerate = async (paidInk = false) => {
       try {
-        const coverUrl = await generatePremiumCover(
-          book.id,
-          book.title,
-          book.content || (book.episodes?.[0]?.content ?? ''),
-          appId
-        );
+        const coverUrl = await generatePremiumCover(book.id, appId, coverOptions);
         clearInterval(msgInterval);
         setGeneratedCoverUrl(coverUrl);
         setPhase('done');
@@ -258,6 +256,20 @@ const PremiumCoverModal = ({
               무료
             </span>
           </button>
+
+          {/* AI 표지 옵션 (선택, 기본은 자동) */}
+          <div className="rounded-xl border border-slate-200 dark:border-slate-600 p-3 space-y-3">
+            <button
+              type="button"
+              onClick={() => setShowOptions(v => !v)}
+              aria-expanded={showOptions}
+              className="w-full flex items-center justify-between text-xs font-black text-slate-600 dark:text-slate-300"
+            >
+              <span>🎨 AI 표지 옵션 {showOptions ? '' : '(선택하지 않으면 자동)'}</span>
+              <span className="text-slate-400">{showOptions ? '접기 ▲' : '펼치기 ▼'}</span>
+            </button>
+            {showOptions && <CoverOptionsPicker value={coverOptions} onChange={setCoverOptions} />}
+          </div>
 
           {/* 옵션 2: 프리미엄 AI 표지 (50잉크) */}
           <button

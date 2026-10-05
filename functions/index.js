@@ -1252,30 +1252,109 @@ async function ownsBook(safeAppId, uid, bookId, book) {
   return anonSnap.exists;
 }
 
-// 표지 이미지 모델 (정식 출시 모델 우선, 2.5는 최종 폴백 — 2026-10 실측 확인)
+// 표지 이미지 모델 — 3.1 Flash(품질·지시 이행) → 3.1 Flash Lite(빠르고 저렴한 예비). 2026-10 실측 비교:
+// 3 Pro는 표지 대신 '책 목업'을 그리고 2배 비싸서 제외, 2.5 Flash Image는 지원 종료 대상이라 제외.
 const COVER_IMAGE_MODELS = [
   "gemini-3.1-flash-image",
-  "gemini-3-pro-image",
-  "gemini-2.5-flash-image",
+  "gemini-3.1-flash-lite-image",
 ];
+// 앱은 표지를 3:4 칸에 꽉 채워 보여준다 (비율 미지정 시 가로형이 나와 양옆이 잘렸음)
+const COVER_ASPECT_RATIO = "3:4";
 
-// 책 제목·본문 일부 → 영문 이미지 프롬프트 → 표지 이미지 (base64)
-async function generateCoverImage(bookTitle, contentSnippet, tag) {
-  logger.info(`[${tag}] Step1: 이미지 프롬프트 생성`);
+// 사용자가 고를 수 있는 표지 옵션 (앱 src/components/CoverOptionsPicker.jsx 와 id를 맞출 것)
+const COVER_STYLES = {
+  auto: "Choose the art style that best fits this genre's cover conventions (web novels: striking character illustration with vivid color; literary fiction: restrained, symbolic painting).",
+  webtoon: "Korean webtoon / web-novel cover digital illustration: clean line art, vivid cel shading, dramatic lighting.",
+  oil: "Rich oil painting with visible brush strokes and deep, layered color.",
+  watercolor: "Soft watercolor painting with gentle washes of color, painted edge to edge.",
+  ink: "East Asian ink-wash painting (sumukhwa) with expressive brushwork and restrained color accents.",
+  photo: "Cinematic photorealistic photograph with natural lighting and shallow depth of field.",
+  minimal: "Minimal flat illustration with bold simple shapes, generous negative space and a limited palette.",
+  vintage: "Vintage woodcut / linocut print style with textured ink and a limited palette.",
+};
+const COVER_SUBJECTS = {
+  auto: "Depict the single most symbolic image of the WHOLE story (its central scene, object, place or relationship) so the title's meaning is visible. Do not just illustrate the opening scene.",
+  protagonist: "Make the protagonist the clear focal point, as a character portrait that shows who they are.",
+  relationship: "Depict the two central characters together, showing the tension or bond between them.",
+  landscape: "Depict the story's key place or landscape as the main subject; characters small or absent.",
+  object: "Depict one symbolic object that embodies the story's theme, as a still-life composition.",
+};
+const COVER_MOODS = {
+  auto: null,
+  warm: "Warm color palette: golden light, amber and soft reds.",
+  cool: "Cool color palette: blues, teals and silvery light.",
+  dark: "Dark, moody palette with deep shadows and a single strong light source.",
+  dreamy: "Dreamy, ethereal palette: soft pastels, haze and glowing light.",
+  vivid: "Vivid, high-saturation palette with strong contrast.",
+};
+
+function sanitizeCoverOptions(options) {
+  const o = options && typeof options === "object" ? options : {};
+  const pick = (table, v) => (Object.prototype.hasOwnProperty.call(table, v) ? v : "auto");
+  const request = typeof o.request === "string"
+    ? o.request.replace(/[\u0000-\u001f]/g, " ").trim().slice(0, 80)
+    : "";
+  return { style: pick(COVER_STYLES, o.style), subject: pick(COVER_SUBJECTS, o.subject), mood: pick(COVER_MOODS, o.mood), request };
+}
+
+// 책 문서 → 표지 프롬프트용 정보 (본문 앞부분이 아니라 이야기 전체를 대표하는 정보 우선)
+function describeBookForCover(book) {
+  const episodesText = Array.isArray(book.episodes) ? book.episodes.map((e) => e?.content || "").join("\n\n") : "";
+  const stepsText = Array.isArray(book.steps) ? book.steps.map((s) => s?.content || "").join("\n\n") : "";
+  const body = book.content || stepsText || episodesText || "";
+  const story = book.synopsis || book.storySummary || book.summary || "";
+  return {
+    title: book.title || "Untitled",
+    kind: book.category === "webnovel" || book.seriesSubType === "webnovel" ? "Korean web novel"
+      : ["essay", "self-help", "humanities"].includes(book.category) ? "Korean non-fiction book"
+      : book.category === "fairytale" || book.isFairytale ? "Korean children's picture book"
+      : "Korean novel",
+    genre: book.genre || book.category || "",
+    mood: book.selectedMood || book.selectedTone || "",
+    story: story || body.slice(0, 1500),
+    // 시놉시스가 있어도 결말 쪽 분위기를 알 수 있게 본문 끝부분을 조금 덧붙인다
+    ending: story && body ? body.slice(-600) : "",
+    characters: (book.characterSheet || "").slice(0, 900),
+    setting: (book.settingSheet || "").slice(0, 500),
+  };
+}
+
+// 책 정보 + 사용자 옵션 → 영문 이미지 프롬프트 → 3:4 표지 이미지 (base64)
+async function generateCoverImage(book, options, tag) {
+  const info = describeBookForCover(book);
+  const opt = sanitizeCoverOptions(options);
+  logger.info(`[${tag}] Step1: 이미지 프롬프트 생성 (옵션 ${JSON.stringify(opt)})`);
+
+  const promptGenRequest = [
+    `You are an art director designing the cover of a ${info.kind}. Read the book information and write ONE English prompt for an image model.`,
+    "",
+    `Title: ${info.title}`,
+    info.genre ? `Genre: ${info.genre}` : null,
+    info.mood ? `Mood chosen by the author: ${info.mood}` : null,
+    `Story: ${info.story}`,
+    info.ending ? `Closing passage: ${info.ending}` : null,
+    info.characters ? `Characters: ${info.characters}` : null,
+    info.setting ? `Setting: ${info.setting}` : null,
+    "",
+    "Art direction:",
+    `- Subject: ${COVER_SUBJECTS[opt.subject]}`,
+    `- Style: ${COVER_STYLES[opt.style]}`,
+    COVER_MOODS[opt.mood] ? `- Color: ${COVER_MOODS[opt.mood]}` : "- Color: derive the palette from the story's mood.",
+    opt.request ? `- Author's request (follow it unless it conflicts with the rules below): ${opt.request}` : null,
+    "",
+    "Rules for the prompt you write:",
+    "- Portrait book-cover composition (3:4). Keep the upper area naturally open (sky, wall, soft background) so a title can be overlaid later. Do not add a separate blurred band or empty strip.",
+    "- Full-bleed artwork filling the whole canvas edge to edge: no borders, frames, margins, visible paper or deckled edges, mockups, or photos of a physical book. Even for watercolor or ink styles, the painting itself reaches every edge.",
+    "- Absolutely no text, letters, numbers, signs, labels, logos, brand names or watermarks. Never mention handwriting, captions, inscriptions, dates or printed words in your prompt.",
+    "- Objects that normally carry writing (albums, letters, books, ID cards, name tags, signboards, neon signs, posters, screens, packaging): if one is central to the story, show it closed, turned away, or as blank pages/plain surfaces, and say so explicitly in the prompt.",
+    "- No real brands, store chains or trademarks; uniforms and products must be generic.",
+    "- Describe subject, setting, lighting, color palette and art style in 3-5 sentences.",
+    "- Output only the prompt.",
+  ].filter((l) => l !== null).join("\n");
+
   let imagePrompt;
   try {
-    const promptGenRequest = `Based on the Korean novel below, create a vivid English image generation prompt for a book cover background.
-
-Novel Title: ${bookTitle}
-Novel Content: ${contentSnippet}
-
-Requirements:
-- Write a detailed English image description (2-3 sentences)
-- Focus on mood, atmosphere, colors, and visual elements that represent the story
-- Style: cinematic, artistic, painterly illustration
-- CRITICAL: Ensure the image contains NO TEXT, NO LETTERS, NO WORDS, NO TITLES, NO SUBTITLES, NO CAPTIONS, NO SIGNATURES, and NO SYMBOLS of any kind. Generate a pure artistic background image only.
-- Output ONLY the image prompt, nothing else.`;
-    const result = await callGemini("You are a professional book cover artist.", promptGenRequest, undefined, false, 0, 1024);
+    const result = await callGemini("You are a book cover art director.", promptGenRequest, undefined, false, 0, 1500);
     imagePrompt = (result.content || "").trim();
     if (!imagePrompt) throw new Error("빈 프롬프트");
     logger.info(`[${tag}] 프롬프트:`, imagePrompt);
@@ -1283,7 +1362,7 @@ Requirements:
     logger.error(`[${tag}] 프롬프트 생성 실패:`, err.message);
     throw new HttpsError("internal", `이미지 프롬프트 생성 실패: ${err.message}`);
   }
-  imagePrompt += " No text, no letters, no words, no writing of any kind. Pure background art only.";
+  imagePrompt += " No text, letters, numbers, logos or watermarks anywhere; any paper, page, card or sign is blank. Full-bleed artwork reaching every edge, no border or paper margin.";
 
   logger.info(`[${tag}] Step2: 이미지 생성`);
   const genAI = new GoogleGenerativeAI(GEMINI_API_KEY);
@@ -1292,7 +1371,7 @@ Requirements:
       const imageModel = genAI.getGenerativeModel({ model: modelName });
       const imageResult = await imageModel.generateContent({
         contents: [{ role: "user", parts: [{ text: imagePrompt }] }],
-        generationConfig: { responseModalities: ["IMAGE"] },
+        generationConfig: { responseModalities: ["IMAGE"], imageConfig: { aspectRatio: COVER_ASPECT_RATIO } },
       });
       const parts = imageResult.response.candidates?.[0]?.content?.parts || [];
       const inlinePart = parts.find((p) => p.inlineData?.data);
@@ -1319,15 +1398,15 @@ exports.generateBookCover = onCall(
       throw new HttpsError("unauthenticated", "로그인이 필요합니다.");
     }
 
-    const { bookId, bookTitle, bookContent, appId: clientAppId } = request.data || {};
+    // (구버전 앱은 bookTitle·bookContent도 보내지만, 이제 서버가 책 문서를 직접 읽어 시놉시스·인물·배경까지 반영)
+    const { bookId, options, appId: clientAppId } = request.data || {};
     const userId = request.auth.uid;
 
-    if (!bookId || !bookTitle) {
-      throw new HttpsError("invalid-argument", "bookId와 bookTitle이 필요합니다.");
+    if (!bookId) {
+      throw new HttpsError("invalid-argument", "bookId가 필요합니다.");
     }
 
     const safeAppId = (clientAppId || "odok-app-default").replace(/\//g, "_");
-    const contentSnippet = (bookContent || "").substring(0, 1500);
 
     if (!GEMINI_API_KEY) {
       throw new HttpsError("internal", "Gemini API 키가 설정되지 않았습니다.");
@@ -1341,7 +1420,7 @@ exports.generateBookCover = onCall(
       throw new HttpsError("permission-denied", "본인의 책만 표지를 만들 수 있습니다.");
     }
 
-    const { imageBase64, imageMimeType } = await generateCoverImage(bookTitle, contentSnippet, "generateBookCover");
+    const { imageBase64, imageMimeType } = await generateCoverImage(bookSnap.data(), options, "generateBookCover");
 
     // ── Step 3: Firebase Storage 업로드 ───────────────────────────
     logger.info("[generateBookCover] Step3: Storage 업로드 시작");
@@ -1429,7 +1508,7 @@ exports.regenerateCover = onCall(
       throw new HttpsError("unauthenticated", "로그인이 필요합니다.");
     }
 
-    const { bookId, appId: clientAppId } = request.data || {};
+    const { bookId, options, appId: clientAppId } = request.data || {};
     const userId = request.auth.uid;
 
     if (!bookId) throw new HttpsError("invalid-argument", "bookId가 필요합니다.");
@@ -1448,12 +1527,10 @@ exports.regenerateCover = onCall(
       throw new HttpsError("permission-denied", "본인의 책만 수정할 수 있습니다.");
     }
 
-    const bookTitle = book.title || "Untitled";
-    const contentSnippet = (book.content || "").substring(0, 1500);
 
     if (!GEMINI_API_KEY) throw new HttpsError("internal", "Gemini API 키가 설정되지 않았습니다.");
 
-    const { imageBase64, imageMimeType } = await generateCoverImage(bookTitle, contentSnippet, "regenerateCover");
+    const { imageBase64, imageMimeType } = await generateCoverImage(book, options, "regenerateCover");
 
     // ── Step 3: 미리보기 경로에 업로드 (원본 표지 보존) ─────────────
     logger.info("[regenerateCover] Step3: Storage 업로드");

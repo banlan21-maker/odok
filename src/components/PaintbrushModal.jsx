@@ -5,6 +5,8 @@ import { formatGenreTag } from '../utils/formatGenre';
 import { httpsCallable } from 'firebase/functions';
 import { doc, updateDoc, serverTimestamp } from 'firebase/firestore';
 import { db, functions } from '../firebase';
+import CoverOptionsPicker from './CoverOptionsPicker';
+import { DEFAULT_COVER_OPTIONS } from '../utils/aiCoverService';
 
 const rawAppId = typeof __app_id !== 'undefined' ? __app_id : 'odok-app-default';
 const appId = rawAppId.replace(/\//g, '_');
@@ -27,6 +29,7 @@ const PaintbrushModal = ({ user, userProfile, books, useItem, myAnonymousBookIds
   const [previewUrl, setPreviewUrl] = useState(null);
   const [error, setError] = useState(null);
   const [genCount, setGenCount] = useState(0);
+  const [coverOptions, setCoverOptions] = useState(DEFAULT_COVER_OPTIONS);
   const paidRef = useRef(false); // 차감 후 표지 저장이 실패해 다시 저장할 때 이중 차감 방지
 
   // 익명으로 쓴 책도 내 책 (공개 문서엔 authorId가 없어 비공개 소유 기록으로 판별)
@@ -48,12 +51,12 @@ const PaintbrushModal = ({ user, userProfile, books, useItem, myAnonymousBookIds
     const regenerateFn = httpsCallable(functions, 'regenerateCover', { timeout: 180000 });
 
     try {
-      const result = await regenerateFn({ bookId: book.id, appId });
+      const result = await regenerateFn({ bookId: book.id, appId, options: coverOptions });
       setPreviewUrl(result.data.previewUrl);
       setPhase('preview');
     } catch (err) {
       setError(err.message || t.paintbrush_gen_fail || '표지 생성에 실패했습니다. 다시 시도해주세요.');
-      setPhase('books');
+      setPhase('options');
     }
   };
 
@@ -112,6 +115,7 @@ const PaintbrushModal = ({ user, userProfile, books, useItem, myAnonymousBookIds
               <span className="text-lg">🖌️</span>
               <p className="font-black text-slate-800 dark:text-slate-100">{t.paintbrush_title || '페인트붓'}</p>
               {phase === 'books' && <span className="text-[10px] font-bold text-slate-400">{t.paintbrush_select_book || '책 선택'}</span>}
+              {phase === 'options' && <span className="text-[10px] font-bold text-slate-400">표지 옵션</span>}
               {phase === 'generating' && <span className="text-[10px] font-bold text-pink-500">{t.paintbrush_generating || '표지 생성 중...'}</span>}
               {phase === 'preview' && <span className="text-[10px] font-bold text-slate-400">{t.paintbrush_preview || '미리보기'}</span>}
               {phase === 'confirming' && <span className="text-[10px] font-bold text-pink-500">{t.paintbrush_confirming || '저장 중...'}</span>}
@@ -145,7 +149,7 @@ const PaintbrushModal = ({ user, userProfile, books, useItem, myAnonymousBookIds
                   myBooks.map(book => (
                     <button
                       key={book.id}
-                      onClick={() => { setSelectedBook(book); handleGenerate(book); }}
+                      onClick={() => { setSelectedBook(book); setError(null); setPhase('options'); }}
                       className="w-full flex items-center gap-3 bg-slate-50 dark:bg-slate-700 rounded-xl px-4 py-3 hover:bg-pink-50 dark:hover:bg-pink-950/20 transition-colors text-left"
                     >
                       {book.cover_url ? (
@@ -170,6 +174,19 @@ const PaintbrushModal = ({ user, userProfile, books, useItem, myAnonymousBookIds
                   ))
                 )}
                 {error && <p className="text-xs text-red-500 font-bold text-center pt-2">{error}</p>}
+              </div>
+            )}
+
+            {/* 표지 옵션 */}
+            {phase === 'options' && selectedBook && (
+              <div className="px-5 py-4 space-y-4">
+                <div className="bg-slate-50 dark:bg-slate-700 rounded-xl px-4 py-2.5 flex items-center gap-2">
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400 shrink-0">{t.rainbow_selected_book || '선택된 작품:'}</span>
+                  <span className="text-[11px] font-black text-slate-700 dark:text-slate-200 truncate">{selectedBook.title}</span>
+                </div>
+                <p className="text-xs font-bold text-slate-500 dark:text-slate-400">원하는 것만 고르세요. 고르지 않으면 작품에 맞게 자동으로 그려요.</p>
+                <CoverOptionsPicker value={coverOptions} onChange={setCoverOptions} />
+                {error && <p className="text-xs text-red-500 font-bold text-center">{error}</p>}
               </div>
             )}
 
@@ -301,6 +318,23 @@ const PaintbrushModal = ({ user, userProfile, books, useItem, myAnonymousBookIds
                 {t.close || '닫기'}
               </button>
             )}
+            {phase === 'options' && (
+              <div className="space-y-2">
+                <button
+                  onClick={() => handleGenerate(selectedBook)}
+                  disabled={genCount >= MAX_PREVIEW_GENERATIONS}
+                  className="w-full py-3.5 rounded-xl text-sm font-black bg-gradient-to-r from-pink-500 to-rose-500 text-white disabled:opacity-40 transition-all"
+                >
+                  🖌️ 표지 만들기
+                </button>
+                <button
+                  onClick={() => { setPhase('books'); setError(null); }}
+                  className="w-full py-2.5 rounded-xl text-sm font-bold text-slate-400 dark:text-slate-500"
+                >
+                  {t.magic_back_to_books || '← 책 다시 선택'}
+                </button>
+              </div>
+            )}
             {phase === 'preview' && (
               <div className="space-y-2">
                 <button
@@ -315,6 +349,12 @@ const PaintbrushModal = ({ user, userProfile, books, useItem, myAnonymousBookIds
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                   {t.paintbrush_regen_btn || '다시 생성하기'}
+                </button>
+                <button
+                  onClick={() => setPhase('options')}
+                  className="w-full py-2 rounded-xl text-xs font-bold text-slate-400 dark:text-slate-500"
+                >
+                  옵션 바꿔서 다시 만들기
                 </button>
               </div>
             )}
