@@ -10,6 +10,10 @@ const NOTIF_TYPES = [
   { key: 'gift', emoji: '🎁', labelKey: 'notif_setting_gift', defaultLabel: '선물 알림' },
 ];
 
+// 웹(Firebase Hosting)에 공개된 정책 페이지 — public/privacy.html, public/delete-account.html
+const PRIVACY_URL = 'https://odok-odok-final.web.app/privacy.html';
+const DELETE_ACCOUNT_URL = 'https://odok-odok-final.web.app/delete-account.html';
+
 const SettingsModal = ({
   language,
   setLanguage,
@@ -265,6 +269,17 @@ const SettingsModal = ({
                 </div>
               </div>
             )}
+
+          {/* 개인정보처리방침 · 계정 삭제 안내 (Google Play 요구 사항) */}
+          <div className="flex items-center justify-center gap-3 text-[11px] text-slate-400 dark:text-slate-500">
+            <a href={PRIVACY_URL} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 hover:text-slate-600 dark:hover:text-slate-300">
+              {t?.privacy_policy ?? '개인정보처리방침'}
+            </a>
+            <span aria-hidden="true">·</span>
+            <a href={DELETE_ACCOUNT_URL} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 hover:text-slate-600 dark:hover:text-slate-300">
+              {t?.delete_account_help ?? '계정 삭제 안내'}
+            </a>
+          </div>
 
           {/* 사용설명서는 상단으로 이동 */}
 
