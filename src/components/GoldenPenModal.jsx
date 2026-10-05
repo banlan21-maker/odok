@@ -3,7 +3,7 @@ import React, { useState, useRef } from 'react';
 import { X, ChevronRight, CheckCircle, RotateCcw } from 'lucide-react';
 import { formatGenreTag } from '../utils/formatGenre';
 import { httpsCallable } from 'firebase/functions';
-import { collection, addDoc, serverTimestamp } from 'firebase/firestore';
+import { doc, updateDoc, serverTimestamp, Timestamp } from 'firebase/firestore';
 import { db, functions } from '../firebase';
 
 const rawAppId = typeof __app_id !== 'undefined' ? __app_id : 'odok-app-default';
@@ -104,33 +104,21 @@ const GoldenPenModal = ({ user, books, useItem, onClose, t = {} }) => {
       paidRef.current = true;
     }
 
+    const hadSteps = (selectedBook.steps || []).length > 0;
     const newContent = enhancedSteps.map(s => s.content).join('\n\n');
-    const bookData = {
-      title: `${selectedBook.title} - Golden Edition`,
-      content: newContent,
-      steps: enhancedSteps,
-      synopsis: selectedBook.synopsis || '',
-      characterSheet: selectedBook.characterSheet || '',
-      settingSheet: selectedBook.settingSheet || '',
-      authorId: user.uid,
-      authorNickname: selectedBook.authorNickname || '',
-      authorLevel: selectedBook.authorLevel || null,
-      category: selectedBook.category || '',
-      subCategory: selectedBook.subCategory || '',
-      genre: selectedBook.genre || '',
-      keywords: selectedBook.keywords || '',
-      isGoldenEdition: true,
-      goldenFeature: selectedFeature.id,
-      originalBookId: selectedBook.id,
-      createdAt: serverTimestamp(),
-      hearts: 0,
-      views: 0,
-      commentsCount: 0,
-      isPublic: false,
-    };
-
     try {
-      await addDoc(collection(db, 'artifacts', appId, 'books'), bookData);
+      await updateDoc(doc(db, 'artifacts', appId, 'books', selectedBook.id), {
+        content: newContent,
+        ...(hadSteps ? { steps: enhancedSteps } : {}),
+        previousVersion: {
+          content: selectedBook.content || '',
+          steps: selectedBook.steps || [],
+          item: 'golden_pen',
+          savedAt: Timestamp.now(),
+        },
+        lastItemEdit: { item: 'golden_pen', option: selectedFeature.id, at: serverTimestamp() },
+        updatedAt: serverTimestamp(),
+      });
       setPhase('done');
     } catch (err) {
       setError(t.save_fail || '저장에 실패했습니다. 다시 시도해주세요.');
@@ -299,7 +287,7 @@ const GoldenPenModal = ({ user, books, useItem, onClose, t = {} }) => {
                 <div className="relative bg-amber-50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-800 rounded-xl px-4 py-4 max-h-64 overflow-y-auto">
                   <div className="absolute top-2 right-2">
                     <span className="text-[9px] font-black text-amber-600 bg-amber-100 dark:bg-amber-900/60 px-2 py-0.5 rounded-full">
-                      {t.golden_preview_badge || '✨ Golden Edition 미리보기'}
+                      {t.golden_preview_badge || '✨ 적용 미리보기'}
                     </span>
                   </div>
                   <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed whitespace-pre-wrap mt-4">
@@ -310,7 +298,7 @@ const GoldenPenModal = ({ user, books, useItem, onClose, t = {} }) => {
                   </p>
                 </div>
                 <p className="text-[11px] text-slate-400 dark:text-slate-500 text-center">
-                  {t.golden_preview_desc || '확인 후 저장하면 황금만년필 1개가 차감됩니다.'}
+                  {t.golden_preview_desc || '적용하면 이 책의 본문이 바뀌고 황금만년필 1개가 차감됩니다.'}
                 </p>
                 {error && <p className="text-xs text-red-500 font-bold text-center">{error}</p>}
               </div>
@@ -329,14 +317,14 @@ const GoldenPenModal = ({ user, books, useItem, onClose, t = {} }) => {
                   <p className="text-base font-black text-slate-800 dark:text-slate-100">{t.golden_complete || '명작 완성!'}</p>
                   <p className="text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
                     <span className="font-bold text-amber-600 dark:text-amber-400">
-                      {selectedBook?.title} - Golden Edition
+                      {selectedBook?.title}
                     </span>{t.saved_subject_suffix || '이'}<br />
-                    {t.golden_saved || '내 서재에 저장되었습니다.'}
+                    {t.golden_saved || '내 책에 적용되었습니다.'}
                   </p>
                 </div>
                 <div className="bg-gradient-to-r from-amber-50 to-yellow-50 dark:from-amber-950/30 dark:to-yellow-950/30 border border-amber-200 dark:border-amber-700 rounded-xl px-4 py-3">
                   <p className="text-xs text-amber-700 dark:text-amber-400 font-bold">
-                    {t.golden_badge || '✨ Golden Edition 배지가 부여되었습니다'}
+                    {t.golden_badge || '✨ 제목은 그대로, 본문만 다듬어졌어요'}
                   </p>
                   <p className="text-[11px] text-amber-600 dark:text-amber-500 mt-0.5">
                     {t.golden_used || '🖋️ 황금만년필 1개가 사용되었습니다'}
@@ -380,7 +368,7 @@ const GoldenPenModal = ({ user, books, useItem, onClose, t = {} }) => {
                   disabled={saving}
                   className="w-full py-3.5 rounded-xl text-sm font-black bg-gradient-to-r from-amber-500 to-yellow-400 hover:from-amber-600 hover:to-yellow-500 active:scale-95 text-white shadow-md shadow-amber-200 dark:shadow-amber-900/30 transition-all disabled:opacity-50"
                 >
-                  {t.golden_save_btn || '🖋️ Golden Edition으로 저장하기'}
+                  {t.golden_save_btn || '🖋️ 이 책에 적용하기'}
                 </button>
                 <button
                   onClick={() => handleEnhance()}

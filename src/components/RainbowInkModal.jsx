@@ -3,7 +3,7 @@ import React, { useState, useRef } from 'react';
 import { X, ChevronRight, CheckCircle } from 'lucide-react';
 import { formatGenreTag } from '../utils/formatGenre';
 import { httpsCallable } from 'firebase/functions';
-import { collection, addDoc, serverTimestamp } from 'firebase/firestore';
+import { doc, updateDoc, serverTimestamp, Timestamp } from 'firebase/firestore';
 import { db, functions } from '../firebase';
 
 const rawAppId = typeof __app_id !== 'undefined' ? __app_id : 'odok-app-default';
@@ -68,34 +68,21 @@ const RainbowInkModal = ({ user, books, useItem, onClose, t = {} }) => {
         paidRef.current = true;
       }
 
-      // 새 책 저장
-      const styleName = STYLES.find(s => s.id === selectedStyle.id)?.name || selectedStyle.id;
-      const transformedContent = transformedSteps.map(s => s.content).join('\n\n');
-      const bookData = {
-        title: `${selectedBook.title} - ${styleName} ${t.edition_suffix || '에디션'}`,
-        content: transformedContent,
-        steps: transformedSteps,
-        synopsis: selectedBook.synopsis || '',
-        characterSheet: selectedBook.characterSheet || '',
-        settingSheet: selectedBook.settingSheet || '',
-        authorId: user.uid,
-        authorNickname: selectedBook.authorNickname || '',
-        authorLevel: selectedBook.authorLevel || null,
-        category: selectedBook.category || '',
-        subCategory: selectedBook.subCategory || '',
-        genre: selectedBook.genre || '',
-        keywords: selectedBook.keywords || '',
-        isTransformed: true,
-        originalBookId: selectedBook.id,
-        transformStyle: selectedStyle.id,
-        createdAt: serverTimestamp(),
-        hearts: 0,
-        views: 0,
-        commentsCount: 0,
-        isPublic: false,
-      };
-
-      await addDoc(collection(db, 'artifacts', appId, 'books'), bookData);
+      // 원본 책에 바로 적용 + 직전 본문 1개 백업 (문의 시 복구용)
+      const hadSteps = (selectedBook.steps || []).length > 0;
+      const newContent = transformedSteps.map(s => s.content).join('\n\n');
+      await updateDoc(doc(db, 'artifacts', appId, 'books', selectedBook.id), {
+        content: newContent,
+        ...(hadSteps ? { steps: transformedSteps } : {}),
+        previousVersion: {
+          content: selectedBook.content || '',
+          steps: selectedBook.steps || [],
+          item: 'rainbow_ink',
+          savedAt: Timestamp.now(),
+        },
+        lastItemEdit: { item: 'rainbow_ink', option: selectedStyle.id, at: serverTimestamp() },
+        updatedAt: serverTimestamp(),
+      });
       setPhase('done');
     } catch (err) {
       setError(err.message || t.rainbow_transform_fail || '변환에 실패했습니다. 다시 시도해주세요.');
@@ -225,9 +212,9 @@ const RainbowInkModal = ({ user, books, useItem, onClose, t = {} }) => {
                 <p className="text-base font-black text-slate-800 dark:text-slate-100">{t.rainbow_complete || '변환 완료!'}</p>
                 <p className="text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
                   <span className="font-bold text-violet-600 dark:text-violet-400">
-                    {selectedBook?.title} - {selectedStyle?.name} {t.edition_suffix || '에디션'}
+                    {selectedBook?.title}
                   </span>{t.saved_subject_suffix || '이'}<br />
-                  {t.rainbow_saved || '내 서재에 저장되었습니다.'}
+                  {t.rainbow_saved || '내 책에 적용되었습니다.'}
                 </p>
               </div>
               <div className="bg-violet-50 dark:bg-violet-950/30 rounded-xl px-4 py-3">
@@ -251,6 +238,9 @@ const RainbowInkModal = ({ user, books, useItem, onClose, t = {} }) => {
           )}
           {phase === 'style' && (
             <div className="space-y-2">
+              <p className="text-[11px] text-center text-slate-400 dark:text-slate-500">
+                {t.rainbow_apply_warning || '변환하면 이 책의 본문이 선택한 문체로 바뀌고 무지개 잉크 1개가 차감돼요.'}
+              </p>
               <button
                 onClick={handleTransform}
                 disabled={!selectedStyle}

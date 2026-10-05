@@ -3,7 +3,7 @@ import React, { useState, useRef } from 'react';
 import { X, ChevronRight, CheckCircle, RotateCcw } from 'lucide-react';
 import { formatGenreTag } from '../utils/formatGenre';
 import { httpsCallable } from 'firebase/functions';
-import { collection, addDoc, serverTimestamp } from 'firebase/firestore';
+import { doc, updateDoc, serverTimestamp, Timestamp } from 'firebase/firestore';
 import { db, functions } from '../firebase';
 
 const rawAppId = typeof __app_id !== 'undefined' ? __app_id : 'odok-app-default';
@@ -103,34 +103,21 @@ const MagicEraserModal = ({ user, books, useItem, onClose, t = {} }) => {
       ...steps.slice(0, -1),
       { ...lastStep, content: generatedEnding },
     ];
+    const hadSteps = (selectedBook.steps || []).length > 0;
     const newContent = newSteps.map(s => s.content).join('\n\n');
-
-    const bookData = {
-      title: `${selectedBook.title} - ${selectedStyle.name} ${t.edition_suffix || '에디션'}`,
-      content: newContent,
-      steps: newSteps,
-      synopsis: selectedBook.synopsis || '',
-      characterSheet: selectedBook.characterSheet || '',
-      settingSheet: selectedBook.settingSheet || '',
-      authorId: user.uid,
-      authorNickname: selectedBook.authorNickname || '',
-      authorLevel: selectedBook.authorLevel || null,
-      category: selectedBook.category || '',
-      subCategory: selectedBook.subCategory || '',
-      genre: selectedBook.genre || '',
-      keywords: selectedBook.keywords || '',
-      isEndingVariant: true,
-      originalBookId: selectedBook.id,
-      endingStyle: selectedStyle.id,
-      createdAt: serverTimestamp(),
-      hearts: 0,
-      views: 0,
-      commentsCount: 0,
-      isPublic: false,
-    };
-
     try {
-      await addDoc(collection(db, 'artifacts', appId, 'books'), bookData);
+      await updateDoc(doc(db, 'artifacts', appId, 'books', selectedBook.id), {
+        content: newContent,
+        ...(hadSteps ? { steps: newSteps } : {}),
+        previousVersion: {
+          content: selectedBook.content || '',
+          steps: selectedBook.steps || [],
+          item: 'magic_eraser',
+          savedAt: Timestamp.now(),
+        },
+        lastItemEdit: { item: 'magic_eraser', option: selectedStyle.id, at: serverTimestamp() },
+        updatedAt: serverTimestamp(),
+      });
       setPhase('done');
     } catch (err) {
       setError(t.save_fail || '저장에 실패했습니다. 다시 시도해주세요.');
@@ -259,7 +246,7 @@ const MagicEraserModal = ({ user, books, useItem, onClose, t = {} }) => {
                 </p>
               </div>
               <p className="text-[11px] text-slate-400 dark:text-slate-500 text-center">
-                {t.magic_confirm_desc || '마음에 드시면 저장하세요. 결말의 수정구 1개가 차감됩니다.'}
+                {t.magic_confirm_desc || '적용하면 이 책의 결말이 바뀌고 결말의 수정구 1개가 차감됩니다.'}
               </p>
               {error && <p className="text-xs text-red-500 font-bold text-center">{error}</p>}
             </div>
@@ -270,12 +257,12 @@ const MagicEraserModal = ({ user, books, useItem, onClose, t = {} }) => {
             <div className="px-5 py-10 text-center space-y-4">
               <CheckCircle className="w-16 h-16 text-emerald-500 mx-auto" />
               <div className="space-y-1.5">
-                <p className="text-base font-black text-slate-800 dark:text-slate-100">{t.magic_complete || '새 결말 저장 완료!'}</p>
+                <p className="text-base font-black text-slate-800 dark:text-slate-100">{t.magic_complete || '새 결말 적용 완료!'}</p>
                 <p className="text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
                   <span className="font-bold text-emerald-600 dark:text-emerald-400">
-                    {selectedBook?.title} - {selectedStyle?.name} {t.edition_suffix || '에디션'}
+                    {selectedBook?.title}
                   </span>{t.saved_subject_suffix || '이'}<br />
-                  {t.magic_saved || '내 서재에 저장되었습니다.'}
+                  {t.magic_saved || '내 책에 적용되었습니다.'}
                 </p>
               </div>
               <div className="bg-emerald-50 dark:bg-emerald-950/30 rounded-xl px-4 py-3">
@@ -321,7 +308,7 @@ const MagicEraserModal = ({ user, books, useItem, onClose, t = {} }) => {
                 disabled={saving}
                 className="w-full py-3.5 rounded-xl text-sm font-black bg-emerald-500 hover:bg-emerald-600 active:scale-95 text-white transition-all disabled:opacity-50"
               >
-                {t.magic_save_btn || '🔮 이 결말로 저장하기'}
+                {t.magic_save_btn || '🔮 이 결말로 바꾸기'}
               </button>
               <button
                 onClick={() => handleGenerate()}
