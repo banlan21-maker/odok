@@ -50,6 +50,7 @@ const PromoCarousel = ({ promotions, books, authorProfiles, handleBookClick, t }
   }, [items.length]);
 
   if (items.length === 0) return null;
+  const active = current % items.length; // 홍보 수가 줄어도 빈 화면이 되지 않게
 
   const getRemainingHours = (expiresAt) => {
     const exp = expiresAt?.toDate?.() || (expiresAt?.seconds ? new Date(expiresAt.seconds * 1000) : null);
@@ -82,7 +83,7 @@ const PromoCarousel = ({ promotions, books, authorProfiles, handleBookClick, t }
             <div
               key={promo.id}
               className="absolute inset-0 transition-opacity duration-500"
-              style={{ opacity: i === current ? 1 : 0, pointerEvents: i === current ? 'auto' : 'none' }}
+              style={{ opacity: i === active ? 1 : 0, pointerEvents: i === active ? 'auto' : 'none' }}
             >
               {/* 블러 배경 */}
               {cover && (
@@ -156,7 +157,7 @@ const PromoCarousel = ({ promotions, books, authorProfiles, handleBookClick, t }
               <button
                 key={i}
                 onClick={() => { setCurrent(i); clearInterval(timerRef.current); }}
-                className={`h-1.5 rounded-full transition-all ${i === current ? 'w-5 bg-white' : 'w-1.5 bg-white/40'}`}
+                className={`h-1.5 rounded-full transition-all ${i === active ? 'w-5 bg-white' : 'w-1.5 bg-white/40'}`}
               />
             ))}
           </div>

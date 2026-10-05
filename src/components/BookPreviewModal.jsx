@@ -21,17 +21,11 @@ const BookPreviewModal = ({ book, user, userProfile, useItem, onRead, onClose, o
   const isPremium = summaryType === 'PREMIUM';
 
   const handleGenerateSummary = async (type) => {
-    if (type === 'premium') {
-      if (sharpCount < 1) {
-        onClose();
-        onGoToStore?.();
-        return;
-      }
-      const deductResult = await useItem('sharp', 1);
-      if (!deductResult.success) {
-        setError(deductResult.error || (t.preview_deduct_fail || '아이템 차감에 실패했습니다.'));
-        return;
-      }
+    if (phase === 'generating') return;
+    if (type === 'premium' && sharpCount < 1) {
+      onClose();
+      onGoToStore?.();
+      return;
     }
 
     setPhase('generating');
@@ -40,6 +34,10 @@ const BookPreviewModal = ({ book, user, userProfile, useItem, onRead, onClose, o
     try {
       const fn = httpsCallable(functions, 'generateBookSummary');
       const result = await fn({ bookId: book.id, appId, type });
+      if (type === 'premium') {
+        const deductResult = await useItem('sharp', 1);
+        if (!deductResult.success) console.warn('[샤프] 차감 실패:', deductResult.error);
+      }
       setSummary(result.data.summary);
       setSummaryType(result.data.summary_type);
       setPhase('done');

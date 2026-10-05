@@ -1,5 +1,5 @@
 // src/components/RainbowInkModal.jsx
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import { X, ChevronRight, CheckCircle } from 'lucide-react';
 import { formatGenreTag } from '../utils/formatGenre';
 import { httpsCallable } from 'firebase/functions';
@@ -23,8 +23,10 @@ const RainbowInkModal = ({ user, books, useItem, onClose, t = {} }) => {
   const [selectedStyle, setSelectedStyle] = useState(null);
   const [progress, setProgress] = useState({ current: 0, total: 0 });
   const [error, setError] = useState(null);
+  const paidRef = useRef(false); // 차감 후 저장이 실패해 다시 시도할 때 이중 차감 방지
 
-  const myBooks = (books || []).filter(b => b.authorId === user?.uid);
+  // 시리즈는 회차 본문이 episodes에 있어 변환 결과가 빈 책이 되므로 제외
+  const myBooks = (books || []).filter(b => b.authorId === user?.uid && !b.isSeries && b.category !== 'series');
   const STYLES = getStyles(t);
 
   const handleTransform = async () => {
@@ -55,12 +57,15 @@ const RainbowInkModal = ({ user, books, useItem, onClose, t = {} }) => {
         setProgress({ current: 1, total: 1 });
       }
 
-      // 아이템 차감
-      const deductResult = await useItem('rainbow_ink', 1);
-      if (!deductResult.success) {
-        setError(deductResult.error || t.item_deduct_fail || '아이템 차감에 실패했습니다.');
-        setPhase('style');
-        return;
+      // 아이템 차감 (이미 차감했는데 저장만 실패한 경우엔 다시 차감하지 않음)
+      if (!paidRef.current) {
+        const deductResult = await useItem('rainbow_ink', 1);
+        if (!deductResult.success) {
+          setError(deductResult.error || t.item_deduct_fail || '아이템 차감에 실패했습니다.');
+          setPhase('style');
+          return;
+        }
+        paidRef.current = true;
       }
 
       // 새 책 저장
@@ -132,7 +137,7 @@ const RainbowInkModal = ({ user, books, useItem, onClose, t = {} }) => {
                 <div className="text-center py-10 space-y-2">
                   <p className="text-4xl">📚</p>
                   <p className="text-sm font-bold text-slate-600 dark:text-slate-300">{t.rainbow_no_books || '아직 작성한 작품이 없습니다.'}</p>
-                  <p className="text-xs text-slate-400">{t.rainbow_no_books_desc || '집필 탭에서 글을 써보세요!'}</p>
+                  <p className="text-xs text-slate-400">{t.item_no_series_desc || '시리즈 작품에는 사용할 수 없어요. 단편 작품을 집필해 보세요!'}</p>
                 </div>
               ) : (
                 myBooks.map(book => (

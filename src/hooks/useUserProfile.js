@@ -499,7 +499,7 @@ export const useUserProfile = ({ user, setView, setError, viewRef }) => {
     remainingDailyWrites: userProfile ? Math.max(0, DAILY_WRITE_LIMIT - (userProfile.lastBookCreatedDate === getTodayDateKey() ? (userProfile.dailyWriteCount || 0) : 0)) : 2,
     dailyWriteCount: userProfile && userProfile.lastBookCreatedDate === getTodayDateKey() ? (userProfile.dailyWriteCount || 0) : 0,
     lastBookCreatedDate: userProfile?.lastBookCreatedDate || null,
-    isNoticeAdmin: user?.email && (user.email === 'admin@odok.app' || user.email.includes('banlan21')), // 관리자 권한 부여
+    isNoticeAdmin: user?.email === 'admin@odok.app' || user?.email === 'banlan21@gmail.com', // 관리자 권한 부여 (정확한 이메일만)
     isAdmin: user?.email === 'banlan21@gmail.com',
   };
 };

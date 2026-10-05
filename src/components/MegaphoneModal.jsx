@@ -11,6 +11,7 @@ const MegaphoneModal = ({
   userProfile,
   books = [],
   createPromotion,
+  useItem,
   onClose,
 }) => {
   const [step, setStep] = useState('select'); // 'select' | 'form'
@@ -44,13 +45,15 @@ const MegaphoneModal = ({
     try {
       const fn = httpsCallable(functions, 'generateBookSummary');
       const result = await fn({ bookId: selectedBook.id, appId, type });
+      const deductResult = await useItem?.('sharp', 1);
+      if (deductResult && !deductResult.success) console.warn('[샤프] 차감 실패:', deductResult.error);
       setSelectedBook(prev => ({
         ...prev,
         book_summary: result.data.summary,
         summary_type: result.data.summary_type,
       }));
     } catch (err) {
-      setError('소개글 생성에 실패했습니다. 잉크(샤프)가 있는지 확인해주세요.');
+      setError('소개글 생성에 실패했습니다. 잠시 후 다시 시도해주세요. (샤프는 차감되지 않았어요)');
     } finally {
       setIsGeneratingSummary(false);
     }

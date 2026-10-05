@@ -1,5 +1,5 @@
 // src/components/PaintbrushModal.jsx
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import { X, ChevronRight, CheckCircle, RotateCcw } from 'lucide-react';
 import { formatGenreTag } from '../utils/formatGenre';
 import { httpsCallable } from 'firebase/functions';
@@ -18,22 +18,33 @@ const PAINT_STROKES = [
   { color: '#60a5fa', delay: '1s',    top: '78%',  height: '22%' },
 ];
 
+// 저장 전 미리보기 생성 횟수 상한 (무료 이미지 생성 남용 방지)
+const MAX_PREVIEW_GENERATIONS = 3;
+
 const PaintbrushModal = ({ user, userProfile, books, useItem, onClose, t = {} }) => {
   const [phase, setPhase] = useState('books'); // 'books' | 'generating' | 'preview' | 'confirming' | 'done'
   const [selectedBook, setSelectedBook] = useState(null);
   const [previewUrl, setPreviewUrl] = useState(null);
   const [error, setError] = useState(null);
+  const [genCount, setGenCount] = useState(0);
+  const paidRef = useRef(false); // 차감 후 표지 저장이 실패해 다시 저장할 때 이중 차감 방지
 
   const myBooks = (books || []).filter(b => b.authorId === user?.uid);
   const authorNickname = userProfile?.nickname || t.paintbrush_default_author || '작가';
 
   const handleGenerate = async (book = selectedBook) => {
     if (!book) return;
+    if (genCount >= MAX_PREVIEW_GENERATIONS) {
+      setError(t.paintbrush_regen_limit || '미리보기는 한 번에 최대 3번까지 만들 수 있어요.');
+      return;
+    }
+    setGenCount(c => c + 1);
     setPhase('generating');
     setError(null);
     setPreviewUrl(null);
 
-    const regenerateFn = httpsCallable(functions, 'regenerateCover');
+    // 서버는 이미지 모델을 순서대로 시도하므로(최대 180초) 기본 70초보다 길게 기다린다
+    const regenerateFn = httpsCallable(functions, 'regenerateCover', { timeout: 180000 });
 
     try {
       const result = await regenerateFn({ bookId: book.id, appId });
@@ -50,11 +61,14 @@ const PaintbrushModal = ({ user, userProfile, books, useItem, onClose, t = {} })
     setPhase('confirming');
     setError(null);
 
-    const deductResult = await useItem('paint_brush', 1);
-    if (!deductResult.success) {
-      setError(deductResult.error || t.item_deduct_fail || '아이템 차감에 실패했습니다.');
-      setPhase('preview');
-      return;
+    if (!paidRef.current) {
+      const deductResult = await useItem('paint_brush', 1);
+      if (!deductResult.success) {
+        setError(deductResult.error || t.item_deduct_fail || '아이템 차감에 실패했습니다.');
+        setPhase('preview');
+        return;
+      }
+      paidRef.current = true;
     }
 
     try {
@@ -65,7 +79,7 @@ const PaintbrushModal = ({ user, userProfile, books, useItem, onClose, t = {} })
       });
       setPhase('done');
     } catch (err) {
-      setError(t.paintbrush_save_fail || '표지 저장에 실패했습니다. 고객센터에 문의해주세요.');
+      setError(t.paintbrush_save_fail_retry || '표지 저장에 실패했습니다. 다시 눌러주세요. (아이템은 다시 차감되지 않아요)');
       setPhase('preview');
     }
   };

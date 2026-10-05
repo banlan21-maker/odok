@@ -1,5 +1,5 @@
 // src/components/GoldenPenModal.jsx
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import { X, ChevronRight, CheckCircle, RotateCcw } from 'lucide-react';
 import { formatGenreTag } from '../utils/formatGenre';
 import { httpsCallable } from 'firebase/functions';
@@ -30,6 +30,9 @@ const getFeatures = (t) => [
   },
 ];
 
+// 저장 전 미리보기 생성 횟수 상한 (무료 미리보기 남용 방지)
+const MAX_PREVIEW_GENERATIONS = 3;
+
 const GoldenPenModal = ({ user, books, useItem, onClose, t = {} }) => {
   const [phase, setPhase] = useState('books'); // 'books' | 'feature' | 'processing' | 'preview' | 'done'
   const [selectedBook, setSelectedBook] = useState(null);
@@ -37,12 +40,21 @@ const GoldenPenModal = ({ user, books, useItem, onClose, t = {} }) => {
   const [progress, setProgress] = useState({ current: 0, total: 0 });
   const [enhancedSteps, setEnhancedSteps] = useState(null);
   const [error, setError] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const [genCount, setGenCount] = useState(0);
+  const paidRef = useRef(false); // 차감 후 저장이 실패해 다시 저장할 때 이중 차감 방지
 
-  const myBooks = (books || []).filter(b => b.authorId === user?.uid);
+  // 시리즈는 회차 본문이 episodes에 있어 변환 결과가 빈 책이 되므로 제외
+  const myBooks = (books || []).filter(b => b.authorId === user?.uid && !b.isSeries && b.category !== 'series');
   const FEATURES = getFeatures(t);
 
   const handleEnhance = async (feature = selectedFeature) => {
     if (!selectedBook || !feature) return;
+    if (genCount >= MAX_PREVIEW_GENERATIONS) {
+      setError(t.golden_regen_limit || '미리보기는 한 번에 최대 3번까지 만들 수 있어요.');
+      return;
+    }
+    setGenCount(c => c + 1);
     setPhase('processing');
     setError(null);
     setEnhancedSteps(null);
@@ -78,13 +90,18 @@ const GoldenPenModal = ({ user, books, useItem, onClose, t = {} }) => {
   };
 
   const handleConfirm = async () => {
-    if (!selectedBook || !selectedFeature || !enhancedSteps) return;
+    if (!selectedBook || !selectedFeature || !enhancedSteps || saving) return;
     setError(null);
+    setSaving(true);
 
-    const deductResult = await useItem('golden_pen', 1);
-    if (!deductResult.success) {
-      setError(deductResult.error || t.item_deduct_fail || '아이템 차감에 실패했습니다.');
-      return;
+    if (!paidRef.current) {
+      const deductResult = await useItem('golden_pen', 1);
+      if (!deductResult.success) {
+        setError(deductResult.error || t.item_deduct_fail || '아이템 차감에 실패했습니다.');
+        setSaving(false);
+        return;
+      }
+      paidRef.current = true;
     }
 
     const newContent = enhancedSteps.map(s => s.content).join('\n\n');
@@ -117,6 +134,8 @@ const GoldenPenModal = ({ user, books, useItem, onClose, t = {} }) => {
       setPhase('done');
     } catch (err) {
       setError(t.save_fail || '저장에 실패했습니다. 다시 시도해주세요.');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -172,7 +191,7 @@ const GoldenPenModal = ({ user, books, useItem, onClose, t = {} }) => {
                   <div className="text-center py-10 space-y-2">
                     <p className="text-4xl">📚</p>
                     <p className="text-sm font-bold text-slate-600 dark:text-slate-300">{t.rainbow_no_books || '아직 작성한 작품이 없습니다.'}</p>
-                    <p className="text-xs text-slate-400">{t.rainbow_no_books_desc || '집필 탭에서 글을 써보세요!'}</p>
+                    <p className="text-xs text-slate-400">{t.item_no_series_desc || '시리즈 작품에는 사용할 수 없어요. 단편 작품을 집필해 보세요!'}</p>
                   </div>
                 ) : (
                   myBooks.map(book => (
@@ -358,13 +377,15 @@ const GoldenPenModal = ({ user, books, useItem, onClose, t = {} }) => {
               <div className="space-y-2">
                 <button
                   onClick={handleConfirm}
-                  className="w-full py-3.5 rounded-xl text-sm font-black bg-gradient-to-r from-amber-500 to-yellow-400 hover:from-amber-600 hover:to-yellow-500 active:scale-95 text-white shadow-md shadow-amber-200 dark:shadow-amber-900/30 transition-all"
+                  disabled={saving}
+                  className="w-full py-3.5 rounded-xl text-sm font-black bg-gradient-to-r from-amber-500 to-yellow-400 hover:from-amber-600 hover:to-yellow-500 active:scale-95 text-white shadow-md shadow-amber-200 dark:shadow-amber-900/30 transition-all disabled:opacity-50"
                 >
                   {t.golden_save_btn || '🖋️ Golden Edition으로 저장하기'}
                 </button>
                 <button
                   onClick={() => handleEnhance()}
-                  className="w-full py-2.5 rounded-xl text-sm font-bold flex items-center justify-center gap-2 text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                  disabled={saving || genCount >= MAX_PREVIEW_GENERATIONS}
+                  className="w-full py-2.5 rounded-xl text-sm font-bold flex items-center justify-center gap-2 text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 disabled:opacity-40"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                   {t.golden_regen_btn || '다시 생성하기'}

@@ -12,11 +12,11 @@ const { GoogleGenerativeAI } = require("@google/generative-ai");
 if (!admin.apps.length) admin.initializeApp();
 const adminDb = admin.firestore();
 
-const ADMIN_EMAILS = ["admin@odok.app"];
-const ADMIN_EMAIL_PATTERN = /banlan21/;
+// 관리자: 정확히 일치하는 이메일만 (부분 문자열 판정은 'banlan21xyz@...' 같은 계정도 통과시킴)
+const ADMIN_EMAILS = ["admin@odok.app", "banlan21@gmail.com"];
 function isAdminUser(email) {
   if (!email) return false;
-  return ADMIN_EMAILS.includes(email) || ADMIN_EMAIL_PATTERN.test(email);
+  return ADMIN_EMAILS.includes(email);
 }
 
 // Functions 리전 설정 (서울)
@@ -1245,6 +1245,61 @@ exports.analyzeReportAI = onCall(
 // 2) Gemini 이미지 모델 → base64 이미지 생성
 // 3) Firebase Storage 업로드 → cover_url Firestore 업데이트
 // ─────────────────────────────────────────────────────────────────
+// 표지 이미지 모델 (정식 출시 모델 우선, 2.5는 최종 폴백 — 2026-10 실측 확인)
+const COVER_IMAGE_MODELS = [
+  "gemini-3.1-flash-image",
+  "gemini-3-pro-image",
+  "gemini-2.5-flash-image",
+];
+
+// 책 제목·본문 일부 → 영문 이미지 프롬프트 → 표지 이미지 (base64)
+async function generateCoverImage(bookTitle, contentSnippet, tag) {
+  logger.info(`[${tag}] Step1: 이미지 프롬프트 생성`);
+  let imagePrompt;
+  try {
+    const promptGenRequest = `Based on the Korean novel below, create a vivid English image generation prompt for a book cover background.
+
+Novel Title: ${bookTitle}
+Novel Content: ${contentSnippet}
+
+Requirements:
+- Write a detailed English image description (2-3 sentences)
+- Focus on mood, atmosphere, colors, and visual elements that represent the story
+- Style: cinematic, artistic, painterly illustration
+- CRITICAL: Ensure the image contains NO TEXT, NO LETTERS, NO WORDS, NO TITLES, NO SUBTITLES, NO CAPTIONS, NO SIGNATURES, and NO SYMBOLS of any kind. Generate a pure artistic background image only.
+- Output ONLY the image prompt, nothing else.`;
+    const result = await callGemini("You are a professional book cover artist.", promptGenRequest, undefined, false, 0, 1024);
+    imagePrompt = (result.content || "").trim();
+    if (!imagePrompt) throw new Error("빈 프롬프트");
+    logger.info(`[${tag}] 프롬프트:`, imagePrompt);
+  } catch (err) {
+    logger.error(`[${tag}] 프롬프트 생성 실패:`, err.message);
+    throw new HttpsError("internal", `이미지 프롬프트 생성 실패: ${err.message}`);
+  }
+  imagePrompt += " No text, no letters, no words, no writing of any kind. Pure background art only.";
+
+  logger.info(`[${tag}] Step2: 이미지 생성`);
+  const genAI = new GoogleGenerativeAI(GEMINI_API_KEY);
+  for (const modelName of COVER_IMAGE_MODELS) {
+    try {
+      const imageModel = genAI.getGenerativeModel({ model: modelName });
+      const imageResult = await imageModel.generateContent({
+        contents: [{ role: "user", parts: [{ text: imagePrompt }] }],
+        generationConfig: { responseModalities: ["IMAGE"] },
+      });
+      const parts = imageResult.response.candidates?.[0]?.content?.parts || [];
+      const inlinePart = parts.find((p) => p.inlineData?.data);
+      if (inlinePart) {
+        logger.info(`[${tag}] 이미지 생성 성공 (model: ${modelName})`);
+        return { imageBase64: inlinePart.inlineData.data, imageMimeType: inlinePart.inlineData.mimeType || "image/png" };
+      }
+    } catch (err) {
+      logger.warn(`[${tag}] ${modelName} 실패:`, err.message);
+    }
+  }
+  throw new HttpsError("internal", "AI 이미지 생성에 실패했습니다. 잠시 후 다시 시도해주세요.");
+}
+
 exports.generateBookCover = onCall(
   {
     region: REGION,
@@ -1271,73 +1326,19 @@ exports.generateBookCover = onCall(
       throw new HttpsError("internal", "Gemini API 키가 설정되지 않았습니다.");
     }
 
-    const genAI = new GoogleGenerativeAI(GEMINI_API_KEY);
-
-    // ── Step 1: 영문 이미지 프롬프트 생성 ──────────────────────────
-    logger.info("[generateBookCover] Step1: 이미지 프롬프트 생성 시작");
-    let imagePrompt;
-    try {
-      const textModel = genAI.getGenerativeModel({ model: "gemini-2.5-flash" });
-      const promptGenRequest = `You are a professional book cover artist. Based on the Korean novel below, create a vivid English image generation prompt for a book cover background.
-
-Novel Title: ${bookTitle}
-Novel Content: ${contentSnippet}
-
-Requirements:
-- Write a detailed English image description (2-3 sentences)
-- Focus on mood, atmosphere, colors, and visual elements that represent the story
-- Style: cinematic, artistic, painterly illustration
-- CRITICAL: Ensure the image contains NO TEXT, NO LETTERS, NO WORDS, NO TITLES, NO SUBTITLES, NO CAPTIONS, NO SIGNATURES, and NO SYMBOLS of any kind. Generate a pure artistic background image only.
-- Output ONLY the image prompt, nothing else.`;
-
-      const textResult = await textModel.generateContent(promptGenRequest);
-      imagePrompt = textResult.response.text().trim();
-      logger.info("[generateBookCover] 생성된 프롬프트:", imagePrompt);
-    } catch (err) {
-      logger.error("[generateBookCover] 프롬프트 생성 실패:", err.message);
-      throw new HttpsError("internal", `이미지 프롬프트 생성 실패: ${err.message}`);
-    }
-
-    // 텍스트 방지 강화
-    imagePrompt += " No text, no letters, no words, no writing of any kind. Pure background art only.";
-
-    // ── Step 2: Gemini 이미지 생성 ────────────────────────────────
-    logger.info("[generateBookCover] Step2: AI 이미지 생성 시작");
-    let imageBase64;
-    let imageMimeType = "image/png";
-
-    const imageModelNames = [
-      "gemini-2.5-flash-image",
-      "gemini-3.1-flash-image-preview",
-      "gemini-3-pro-image-preview",
-    ];
-
-    let imageGenerated = false;
-    for (const modelName of imageModelNames) {
-      try {
-        const imageModel = genAI.getGenerativeModel({ model: modelName });
-        const imageResult = await imageModel.generateContent({
-          contents: [{ role: "user", parts: [{ text: imagePrompt }] }],
-          generationConfig: { responseModalities: ["IMAGE"] },
-        });
-
-        const parts = imageResult.response.candidates?.[0]?.content?.parts || [];
-        const inlinePart = parts.find((p) => p.inlineData?.data);
-        if (inlinePart) {
-          imageBase64 = inlinePart.inlineData.data;
-          imageMimeType = inlinePart.inlineData.mimeType || "image/png";
-          imageGenerated = true;
-          logger.info(`[generateBookCover] 이미지 생성 성공 (model: ${modelName})`);
-          break;
-        }
-      } catch (err) {
-        logger.warn(`[generateBookCover] ${modelName} 실패:`, err.message);
+    // 본인 책만 표지 생성 가능 (다른 사람 책 표지 덮어쓰기 방지)
+    const bookRef = adminDb.collection("artifacts").doc(safeAppId).collection("books").doc(bookId);
+    const bookSnap = await bookRef.get();
+    if (!bookSnap.exists) throw new HttpsError("not-found", "책을 찾을 수 없습니다.");
+    if (bookSnap.data().authorId !== userId) {
+      // 익명책은 authorId가 null — 소유 기록(my_anonymous_books)으로 확인
+      const anonSnap = await adminDb.doc(`artifacts/${safeAppId}/users/${userId}/my_anonymous_books/${bookId}`).get();
+      if (!anonSnap.exists) {
+        throw new HttpsError("permission-denied", "본인의 책만 표지를 만들 수 있습니다.");
       }
     }
 
-    if (!imageGenerated || !imageBase64) {
-      throw new HttpsError("internal", "AI 이미지 생성에 실패했습니다. 잠시 후 다시 시도해주세요.");
-    }
+    const { imageBase64, imageMimeType } = await generateCoverImage(bookTitle, contentSnippet, "generateBookCover");
 
     // ── Step 3: Firebase Storage 업로드 ───────────────────────────
     logger.info("[generateBookCover] Step3: Storage 업로드 시작");
@@ -1355,17 +1356,15 @@ Requirements:
 
     // ── Step 4: Firestore cover_url 업데이트 ──────────────────────
     logger.info("[generateBookCover] Step4: Firestore 업데이트");
-    await adminDb
-      .collection("artifacts")
-      .doc(safeAppId)
-      .collection("books")
-      .doc(bookId)
-      .update({ cover_url: coverUrl, cover_generated_at: admin.firestore.FieldValue.serverTimestamp() });
+    await bookRef.update({ cover_url: coverUrl, cover_generated_at: admin.firestore.FieldValue.serverTimestamp() });
 
     logger.info("[generateBookCover] 완료:", coverUrl);
     return { coverUrl };
   }
 );
+
+// 아이템 AI 함수 입력 상한 (클라이언트는 파트 단위로 보냄 — 파트 하나는 보통 3천 자 이내)
+const MAX_ITEM_INPUT_CHARS = 20000;
 
 // 서버 측 아이템 가격 (클라이언트 조작 방지)
 const STORE_ITEMS_SERVER = {
@@ -1375,6 +1374,7 @@ const STORE_ITEMS_SERVER = {
   paint_brush:  { price: 50, name: '페인트붓' },
   sharp:        { price: 10, name: '샤프' },
   drawing_paper:{ price: 50, name: '도화지' },
+  megaphone:    { price: 10, name: '확성기' },
 };
 
 // ── 페인트붓: AI 표지 재생성 (미리보기용 — Firestore 업데이트 없음) ──
@@ -1414,74 +1414,14 @@ exports.regenerateCover = onCall(
 
     if (!GEMINI_API_KEY) throw new HttpsError("internal", "Gemini API 키가 설정되지 않았습니다.");
 
-    const genAI = new GoogleGenerativeAI(GEMINI_API_KEY);
-
-    // ── Step 1: 이미지 프롬프트 생성 ──────────────────────────────────
-    logger.info("[regenerateCover] Step1: 프롬프트 생성");
-    let imagePrompt;
-    try {
-      const textModel = genAI.getGenerativeModel({ model: "gemini-2.5-flash" });
-      const promptGenRequest = `You are a professional book cover artist. Based on the Korean novel below, create a vivid English image generation prompt for a book cover background.
-
-Novel Title: ${bookTitle}
-Novel Content: ${contentSnippet}
-
-Requirements:
-- Write a detailed English image description (2-3 sentences)
-- Focus on mood, atmosphere, colors, and visual elements that represent the story
-- Style: cinematic, artistic, painterly illustration
-- CRITICAL: Ensure the image contains NO TEXT, NO LETTERS, NO WORDS, NO TITLES, NO SUBTITLES, NO CAPTIONS, NO SIGNATURES, and NO SYMBOLS of any kind. Generate a pure artistic background image only.
-- Output ONLY the image prompt, nothing else.`;
-
-      const textResult = await textModel.generateContent(promptGenRequest);
-      imagePrompt = textResult.response.text().trim();
-      logger.info("[regenerateCover] 프롬프트:", imagePrompt);
-    } catch (err) {
-      throw new HttpsError("internal", `이미지 프롬프트 생성 실패: ${err.message}`);
-    }
-
-    imagePrompt += " No text, no letters, no words, no writing of any kind. Pure background art only.";
-
-    // ── Step 2: Gemini 이미지 생성 ────────────────────────────────────
-    logger.info("[regenerateCover] Step2: 이미지 생성");
-    const imageModelNames = [
-      "gemini-2.5-flash-image",
-      "gemini-3.1-flash-image-preview",
-      "gemini-3-pro-image-preview",
-    ];
-
-    let imageBase64 = null;
-    let imageMimeType = "image/png";
-
-    for (const modelName of imageModelNames) {
-      try {
-        const imageModel = genAI.getGenerativeModel({ model: modelName });
-        const imageResult = await imageModel.generateContent({
-          contents: [{ role: "user", parts: [{ text: imagePrompt }] }],
-          generationConfig: { responseModalities: ["IMAGE"] },
-        });
-        const parts = imageResult.response.candidates?.[0]?.content?.parts || [];
-        const inlinePart = parts.find((p) => p.inlineData?.data);
-        if (inlinePart) {
-          imageBase64 = inlinePart.inlineData.data;
-          imageMimeType = inlinePart.inlineData.mimeType || "image/png";
-          logger.info(`[regenerateCover] 이미지 생성 성공 (model: ${modelName})`);
-          break;
-        }
-      } catch (err) {
-        logger.warn(`[regenerateCover] ${modelName} 실패:`, err.message);
-      }
-    }
-
-    if (!imageBase64) {
-      throw new HttpsError("internal", "AI 이미지 생성에 실패했습니다. 잠시 후 다시 시도해주세요.");
-    }
+    const { imageBase64, imageMimeType } = await generateCoverImage(bookTitle, contentSnippet, "regenerateCover");
 
     // ── Step 3: 미리보기 경로에 업로드 (원본 표지 보존) ─────────────
     logger.info("[regenerateCover] Step3: Storage 업로드");
     const imageBuffer = Buffer.from(imageBase64, "base64");
     const ext = imageMimeType.includes("jpeg") ? "jpg" : "png";
-    const storagePath = `covers/${userId}/${bookId}_brush.${ext}`;
+    // 미리보기마다 고유 경로 — 고정 경로면 두 번째 사용부터 확정 전에 현재 표지 파일이 덮어써짐
+    const storagePath = `covers/${userId}/${bookId}_brush_${Date.now()}.${ext}`;
 
     const bucket = admin.storage().bucket();
     const file = bucket.file(storagePath);
@@ -1707,16 +1647,20 @@ exports.claimMailbox = onCall(
       await adminDb.runTransaction(async (transaction) => {
         const profileSnap = await transaction.get(profileRef);
         const profileData = profileSnap.exists ? profileSnap.data() : {};
+        // 트랜잭션 안에서 다시 읽어 claimed 재확인 (동시 호출로 같은 선물을 두 번 받는 것 방지)
+        const freshDocs = await Promise.all(docsToProcess.map((d) => transaction.get(mailboxCol.doc(d.id))));
 
         let inkDelta = 0;
         const itemDeltas = {};
 
-        for (const mailDoc of docsToProcess) {
+        for (const mailDoc of freshDocs) {
+          if (!mailDoc.exists || mailDoc.data().claimed) continue;
           const gift = mailDoc.data();
+          const qty = Number.isInteger(gift.quantity) && gift.quantity > 0 ? gift.quantity : 0;
           if (gift.type === "ink") {
-            inkDelta += gift.quantity;
-          } else if (gift.type === "item" && gift.itemId) {
-            itemDeltas[gift.itemId] = (itemDeltas[gift.itemId] || 0) + gift.quantity;
+            inkDelta += qty;
+          } else if (gift.type === "item" && STORE_ITEMS_SERVER[gift.itemId]) {
+            itemDeltas[gift.itemId] = (itemDeltas[gift.itemId] || 0) + qty;
           }
           transaction.update(mailboxCol.doc(mailDoc.id), { claimed: true });
         }
@@ -1764,14 +1708,17 @@ exports.enhanceBook = onCall(
     if (!content || typeof content !== "string") {
       throw new HttpsError("invalid-argument", "content가 필요합니다.");
     }
+    if (content.length > MAX_ITEM_INPUT_CHARS) {
+      throw new HttpsError("invalid-argument", "처리할 수 있는 분량을 넘었습니다.");
+    }
 
     const featureGuides = {
       describe: {
-        system: "너는 문학적 묘사의 대가다. 줄거리는 절대 바꾸지 말고, 건조한 문장에 오감(시각·청각·촉각·후각·미각)을 자극하는 생생하고 풍부한 묘사를 덧입혀라. 감정·공간·분위기의 질감이 독자에게 생생하게 전달되어야 한다. 기존 문장을 확장하되 과도하게 늘리지 않도록 균형을 맞춰라. 마크다운 없이 본문만 출력하라. 반드시 한국어만 사용하라.",
-        prompt: "위 텍스트의 묘사를 대폭 강화하되 줄거리는 절대 바꾸지 말고 본문만 출력하라:"
+        system: "너는 문학적 묘사의 대가다. 줄거리는 절대 바꾸지 말고, 건조한 문장에 오감(시각·청각·촉각·후각·미각)을 자극하는 생생하고 풍부한 묘사를 덧입혀라. 감정·공간·분위기의 질감이 독자에게 생생하게 전달되어야 한다. 분량은 원문의 1.3배를 넘기지 마라. 마크다운 없이 본문만 출력하라. 반드시 한국어만 사용하라.",
+        prompt: "위 텍스트의 묘사를 강화하되 줄거리는 절대 바꾸지 말고 본문만 출력하라:"
       },
       quotes: {
-        system: "너는 기억에 남는 명문장을 창조하는 작가다. 줄거리와 흐름은 절대 바꾸지 말고, 소설의 주제를 관통하는 철학적이고 멋진 명대사·명문장을 적재적소에 2~4개 자연스럽게 삽입하라. 독자가 밑줄을 긋고 싶은 깊이 있는 문장이어야 한다. 마크다운 없이 본문만 출력하라. 반드시 한국어만 사용하라.",
+        system: "너는 기억에 남는 명문장을 창조하는 작가다. 줄거리와 흐름은 절대 바꾸지 말고, 소설의 주제를 관통하는 철학적이고 멋진 명대사·명문장을 이 부분에서 가장 어울리는 자리에 1개(많아야 2개)만 자연스럽게 삽입하라. 이 텍스트는 책의 일부이므로 남발하지 마라. 독자가 밑줄을 긋고 싶은 깊이 있는 문장이어야 한다. 마크다운 없이 본문만 출력하라. 반드시 한국어만 사용하라.",
         prompt: "위 텍스트에 명문장을 삽입하되 줄거리는 절대 바꾸지 말고 본문만 출력하라:"
       },
       polish: {
@@ -1808,7 +1755,7 @@ exports.enhanceBook = onCall(
       throw new HttpsError("internal", "텍스트 개선에 실패했습니다. 잠시 후 다시 시도해주세요.");
     }
 
-    return { enhancedContent: stripMetaTags(enhancedContent) };
+    return { enhancedContent: stripMetaTags(enhancedContent, { repair: false }) };
   }
 );
 
@@ -1827,6 +1774,9 @@ exports.transformBookStyle = onCall(
     const { content, style } = request.data;
     if (!content || typeof content !== "string") {
       throw new HttpsError("invalid-argument", "content가 필요합니다.");
+    }
+    if (content.length > MAX_ITEM_INPUT_CHARS) {
+      throw new HttpsError("invalid-argument", "처리할 수 있는 분량을 넘었습니다.");
     }
 
     const styleGuides = {
@@ -1869,7 +1819,7 @@ exports.transformBookStyle = onCall(
       throw new HttpsError("internal", "텍스트 변환에 실패했습니다. 잠시 후 다시 시도해주세요.");
     }
 
-    return { transformedContent: stripMetaTags(transformedContent) };
+    return { transformedContent: stripMetaTags(transformedContent, { repair: false }) };
   }
 );
 
@@ -1886,6 +1836,11 @@ exports.regenerateEnding = onCall(
     }
 
     const { title, genre, synopsis, characterSheet, settingSheet, previousContent, lastChapterName, style } = request.data;
+    const totalLen = [title, genre, synopsis, characterSheet, settingSheet, previousContent, lastChapterName]
+      .reduce((n, v) => n + (typeof v === "string" ? v.length : 0), 0);
+    if (totalLen > MAX_ITEM_INPUT_CHARS) {
+      throw new HttpsError("invalid-argument", "처리할 수 있는 분량을 넘었습니다.");
+    }
 
     const styleGuides = {
       happy:    "갈등이 완전히 해소되고 주요 인물들이 따뜻하고 희망찬 미래를 맞이하는 행복한 결말을 써라. 독자가 미소 짓고 마음이 따뜻해지는 마무리여야 한다.",
@@ -1902,7 +1857,7 @@ exports.regenerateEnding = onCall(
 
     const systemInstruction = [
       "너는 베스트셀러 소설가다. 기존 소설의 마지막 챕터만 새롭게 다시 쓰는 것이 임무다.",
-      "[절대 규칙] 소설의 앞부분(Synopsis·CharacterSheet·SettingSheet·이전 내용)은 절대 바꾸지 마라.",
+      "[절대 규칙] 인물·배경·앞부분의 사건은 그대로 유지하라. 단, Synopsis에 적힌 원래 결말은 무시하고 지정된 결말 스타일로 새로 써라.",
       "[절대 규칙] 마지막 챕터만 완전히 새롭게 써라. 이전 내용과 자연스럽게 이어져야 한다.",
       "[절대 규칙] 마크다운 헤더, 라벨, 메타 정보 없이 오직 본문만 출력하라.",
       "[절대 규칙] 반드시 한국어만 사용하라.",
@@ -1922,7 +1877,7 @@ ${characterSheet || "없음"}
 [Setting Sheet]
 ${settingSheet || "없음"}
 
-[이전 챕터 요약]
+[이전 내용]
 ${previousContent || "없음"}
 
 [새로 쓸 챕터명]
@@ -1955,7 +1910,7 @@ ${guide}
       throw new HttpsError("internal", "결말 생성에 실패했습니다. 잠시 후 다시 시도해주세요.");
     }
 
-    return { newEnding: stripMetaTags(newEnding) };
+    return { newEnding: stripMetaTags(newEnding, { repair: false }) };
   }
 );
 
@@ -2482,7 +2437,7 @@ exports.migrateAnonymousBooks = onCall(
   async (request) => {
     if (!request.auth) throw new HttpsError("unauthenticated", "로그인이 필요합니다.");
     const email = request.auth.token?.email || "";
-    const isAdmin = email === "admin@odok.app" || email.includes("banlan21");
+    const isAdmin = isAdminUser(email);
     if (!isAdmin) throw new HttpsError("permission-denied", "관리자만 실행할 수 있습니다.");
 
     const booksRef = adminDb

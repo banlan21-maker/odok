@@ -197,7 +197,9 @@ export const useBooks = ({ user, userProfile, setError, deductInk, addInk, setSh
     useEffect(() => {
         if (!user || !appId) return;
         const promosRef = collection(db, 'artifacts', appId, 'public', 'data', 'promotions');
-        const unsub = onSnapshot(promosRef, (snap) => {
+        // 만료된 홍보 기록 전체를 매번 내려받지 않도록 서버에서 거른다 (구독 이후 만료분은 아래 필터가 처리)
+        const activeQuery = query(promosRef, where('expiresAt', '>', Timestamp.now()));
+        const unsub = onSnapshot(activeQuery, (snap) => {
             const now = new Date();
             const promosData = snap.docs
                 .map(d => ({ id: d.id, ...d.data() }))
@@ -544,7 +546,7 @@ export const useBooks = ({ user, userProfile, setError, deductInk, addInk, setSh
 
         const now = new Date();
         const promosRef = collection(db, 'artifacts', appId, 'public', 'data', 'promotions');
-        const promosSnap = await getDocs(promosRef);
+        const promosSnap = await getDocs(query(promosRef, where('expiresAt', '>', Timestamp.now())));
         const activePromos = promosSnap.docs
             .map(d => ({ id: d.id, ...d.data() }))
             .filter(p => {
@@ -568,16 +570,26 @@ export const useBooks = ({ user, userProfile, setError, deductInk, addInk, setSh
         const createdAt = Timestamp.now();
         const expiresAt = Timestamp.fromMillis(createdAt.toMillis() + 24 * 60 * 60 * 1000); // 24시간
 
-        await addDoc(promosRef, {
-            bookId,
-            authorId: user.uid,
-            promoText: promoText.slice(0, 50),
-            authorNickname,
-            authorBio,
-            bookSummary,
-            createdAt,
-            expiresAt
-        });
+        try {
+            await addDoc(promosRef, {
+                bookId,
+                authorId: user.uid,
+                promoText: promoText.slice(0, 50),
+                authorNickname,
+                authorBio,
+                bookSummary,
+                createdAt,
+                expiresAt
+            });
+        } catch (err) {
+            // 등록이 거부되면(네트워크·기기 시계 오차 등) 차감한 확성기를 돌려준다
+            await runTransaction(db, async (transaction) => {
+                const snap = await transaction.get(profileRef);
+                const qty = snap.data()?.inventory?.megaphone ?? 0;
+                transaction.update(profileRef, { 'inventory.megaphone': qty + 1 });
+            }).catch((e) => console.warn('[홍보] 확성기 환불 실패', e));
+            throw err;
+        }
     };
 
     // 동화공방: 생성된 동화를 책으로 저장 (공개 — 서재/보관함에 노출). 일일 제한·슬롯 경쟁 없음.

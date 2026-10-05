@@ -52,7 +52,7 @@ const BagModal = ({ inventory, onClose, onUseItem, t = {} }) => {
                     <span className="text-2xl">{item.emoji}</span>
                     <div className="flex-1">
                       <p className="text-sm font-black text-slate-800 dark:text-slate-100">{item.name}</p>
-                      <p className="text-[11px] text-slate-400 dark:text-slate-500">{t.bag_item_usable || '글쓰기 에디터에서 사용 가능'}</p>
+                      <p className="text-[11px] text-slate-400 dark:text-slate-500">{t.bag_item_usable || '가방에서 사용하기를 눌러 쓸 수 있어요'}</p>
                     </div>
                     <div className="flex items-center gap-2">
                       <span className="text-sm font-black text-orange-600 bg-orange-50 dark:bg-orange-950/40 px-3 py-1 rounded-full">
@@ -97,7 +97,7 @@ const BagModal = ({ inventory, onClose, onUseItem, t = {} }) => {
         <div className="px-5 pb-10">
           <div className="bg-slate-50 dark:bg-slate-700 rounded-xl px-4 py-3 text-center">
             <p className="text-xs text-slate-400 dark:text-slate-500">
-              ✏️ {t.bag_footer || '아이템은 글쓰기 에디터에서 사용할 수 있습니다'}
+              ✏️ {t.bag_footer || '샤프는 책 미리보기, 도화지는 내 책 화면에서 사용해요'}
             </p>
           </div>
         </div>

@@ -5,8 +5,8 @@ service cloud.firestore {
     // Admin check function (운영자: 책 삭제, 공지 관리 등)
     function isAdmin() {
       return request.auth != null && (
-        request.auth.token.email == 'admin@odok.app' ||
-        request.auth.token.email.matches('.*banlan21.*')
+        request.auth.token.email_verified == true &&
+        request.auth.token.email in ['admin@odok.app', 'banlan21@gmail.com']
       );
     }
 
@@ -20,6 +20,17 @@ service cloud.firestore {
       return request.auth != null && request.auth.uid == userId;
     }
 
+    // 책 카운터(좋아요·즐겨찾기·완독·댓글 수·조회수)는 누구나 바꿀 수 있지만 한 번에 ±1만 허용
+    function counterStepOk(key) {
+      return !(key in request.resource.data.diff(resource.data).affectedKeys())
+        || request.resource.data.get(key, 0) == resource.data.get(key, 0) + 1
+        || request.resource.data.get(key, 0) == resource.data.get(key, 0) - 1;
+    }
+    function bookCountersOk() {
+      return counterStepOk('likes') && counterStepOk('favorites') && counterStepOk('completions')
+        && counterStepOk('commentCount') && counterStepOk('views');
+    }
+
     // artifacts Collection (Main App Data)
     match /artifacts/{appId} {
       // 1. Users Collection
@@ -28,14 +39,7 @@ service cloud.firestore {
         match /profile/info {
           allow read: if true;
           allow write: if isOwner(userId);
-          // 잉크 선물: 다른 유저가 ink 필드만 변경 허용
-          allow update: if isAuth() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['ink']);
-        }
-
-        // Ink History (잉크 선물 기록)
-        match /ink_history/{historyId} {
-          allow read: if isOwner(userId);
-          allow create: if isAuth();
+          // (잉크 선물은 giftInk 서버 함수가 처리 — 다른 유저의 ink 직접 변경 규칙은 제거)
         }
 
         // Story Rewards
@@ -49,8 +53,10 @@ service cloud.firestore {
         }
 
         // Other user subcollections
-        match /{document=**} {
-          allow read, write: if isOwner(userId);
+        // mailbox(선물함)·ink_history(잉크 기록)는 서버 함수(Admin SDK)만 쓴다 → 위조 선물 수령 방지
+        match /{sub}/{rest=**} {
+          allow read: if isOwner(userId);
+          allow write: if isOwner(userId) && !(sub in ['mailbox', 'ink_history']);
         }
       }
 
@@ -62,7 +68,15 @@ service cloud.firestore {
           request.resource.data.authorId == request.auth.uid ||
           (request.resource.data.isAnonymous == true && request.resource.data.authorId == null)
         );
-        allow update: if isAuth();
+        // 작성자: 본문·제목 등 수정 가능(작성자 변경 불가). 그 외 사용자: 카운터 필드만 ±1
+        allow update: if isAuth()
+          && request.resource.data.get('authorId', null) == resource.data.get('authorId', null)
+          && bookCountersOk()
+          && (
+            (resource.data.get('authorId', null) != null && resource.data.authorId == request.auth.uid) ||
+            exists(/databases/$(database)/documents/artifacts/$(appId)/users/$(request.auth.uid)/my_anonymous_books/$(bookId)) ||
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likes', 'favorites', 'completions', 'commentCount', 'views'])
+          );
         allow delete: if isAuth() && (
           resource.data.authorId == request.auth.uid ||
           isAdmin() ||
@@ -109,19 +123,22 @@ service cloud.firestore {
         // Book Favorites
         match /book_favorites/{favId} {
           allow read: if true;
-          allow write: if isAuth();
+          // 문서 ID는 '{uid}_{bookId}' — 본인 것만 만들고 지울 수 있음
+          allow write: if isAuth() && favId.matches(request.auth.uid + '_.+');
         }
 
         // Book Likes
         match /book_likes/{likeId} {
           allow read: if true;
-          allow write: if isAuth();
+          // 문서 ID는 '{uid}_{bookId}' — 본인 것만 만들고 지울 수 있음
+          allow write: if isAuth() && likeId.matches(request.auth.uid + '_.+');
         }
 
         // Book Completions
         match /book_completions/{completionId} {
           allow read: if true;
-          allow write: if isAuth();
+          // 문서 ID는 '{uid}_{bookId}' — 본인 것만 만들고 지울 수 있음
+          allow write: if isAuth() && completionId.matches(request.auth.uid + '_.+');
         }
 
         // Stories (AI Generated)
@@ -149,11 +166,17 @@ service cloud.firestore {
           allow write: if isAuth();
         }
 
-        // Promotions (홍보하기: 48시간 홈 홍보 구역)
+        // Promotions (확성기: 24시간 홈 홍보 구역)
+        // 본인 책만, 만료는 최대 약 하루 뒤(기기 시계 오차 2시간 허용), 등록 후 수정 불가
         match /promotions/{promoId} {
           allow read: if true;
-          allow create: if isAuth() && request.resource.data.authorId == request.auth.uid;
-          allow update, delete: if isAuth() && resource.data.authorId == request.auth.uid;
+          allow create: if isAuth()
+            && request.resource.data.authorId == request.auth.uid
+            && get(/databases/$(database)/documents/artifacts/$(appId)/books/$(request.resource.data.bookId)).data.authorId == request.auth.uid
+            && request.resource.data.expiresAt is timestamp
+            && request.resource.data.expiresAt <= request.time + duration.value(26, 'h');
+          allow update: if false;
+          allow delete: if isAuth() && resource.data.authorId == request.auth.uid;
         }
       }
     }

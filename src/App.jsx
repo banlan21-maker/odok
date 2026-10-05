@@ -157,7 +157,7 @@ const App = () => {
   // 관리자 자동 버전 동기화: 관리자가 새 버전 APK로 앱을 열면 Firestore latest_version 자동 업데이트
   useEffect(() => {
     if (!user?.email) return;
-    const isAdmin = user.email === 'banlan21@gmail.com' || user.email.includes('banlan21');
+    const isAdmin = user.email === 'banlan21@gmail.com';
     if (!isAdmin) return;
 
     const syncAdminVersion = async () => {
@@ -986,6 +986,7 @@ const App = () => {
             userProfile={userProfile}
             books={books}
             createPromotion={createPromotion}
+            useItem={useItem}
             onClose={() => setShowMegaphoneModal(false)}
           />
         )}
