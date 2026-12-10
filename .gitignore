@@ -30,3 +30,16 @@ functions/.env.*
 *.njsproj
 *.sln
 *.sw?
+
+# 빌드 산출물
+*.apk
+*.aab
+android/out.txt
+
+# 로컬 도구 설정·상태 (API 키 포함 가능 — 공개 저장소라 올리지 않음)
+.claude/settings.json
+.claude/settings.local.json
+.firebase/
+docs/.bkit-memory.json
+docs/.pdca-status.json
+docs/.pdca-snapshots/
