@@ -6,6 +6,10 @@ import {
 
 // ─── (BookReader Mode 1 제거됨 — 기능이 BookDetail.jsx로 이전) ───
 
+// 번역 버튼 숨김 (2026-12-10): 앱·서버 요청 이름 불일치로 작동한 적 없고, 번역 결과도 화면에 안 나옴.
+// 다시 켜려면: 요청 이름 맞추기 + 번역문 표시 + 책마다 언어별 번역 저장(매번 API 비용 방지) + 번역은 싼 모델로.
+const SHOW_TRANSLATE = false;
+
 // ─── AI Story Reader ────────────────────────────────────────────
 const ReaderView = (props) => {
   const {
@@ -37,9 +41,11 @@ const ReaderView = (props) => {
           )}
         </div>
         <div className="flex items-center gap-1">
-          <button onClick={() => setShowTranslateMenu(!showTranslateMenu)} className={`p-2 rounded-full ${readerLang !== 'ko' ? 'bg-blue-50 dark:bg-blue-900/30 text-blue-600' : 'text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-700'}`}>
-            <Languages className="w-5 h-5" />
-          </button>
+          {SHOW_TRANSLATE && (
+            <button onClick={() => setShowTranslateMenu(!showTranslateMenu)} className={`p-2 rounded-full ${readerLang !== 'ko' ? 'bg-blue-50 dark:bg-blue-900/30 text-blue-600' : 'text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-700'}`}>
+              <Languages className="w-5 h-5" />
+            </button>
+          )}
           <button onClick={() => toggleFavorite(currentStory)} className="p-2 rounded-full hover:bg-slate-50 dark:hover:bg-slate-700">
             <Heart className={`w-5 h-5 ${isFavorited ? 'fill-red-500 text-red-500' : 'text-slate-400'}`} />
           </button>
@@ -53,7 +59,7 @@ const ReaderView = (props) => {
       </div>
 
       {/* Translate Menu */}
-      {showTranslateMenu && (
+      {SHOW_TRANSLATE && showTranslateMenu && (
         <div className="flex justify-end gap-2 mb-4 animate-in fade-in slide-in-from-top-2">
           <button onClick={() => translateStory('ko')} className={`px-3 py-1.5 rounded-full text-xs font-bold border ${readerLang === 'ko' ? 'bg-slate-800 dark:bg-slate-200 text-white dark:text-slate-900 border-slate-800' : 'bg-white dark:bg-slate-700 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-600'}`}>한국어</button>
           <button onClick={() => translateStory('en')} className={`px-3 py-1.5 rounded-full text-xs font-bold border ${readerLang === 'en' ? 'bg-slate-800 dark:bg-slate-200 text-white dark:text-slate-900 border-slate-800' : 'bg-white dark:bg-slate-700 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-600'}`}>English</button>
