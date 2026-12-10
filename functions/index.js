@@ -31,7 +31,7 @@ const MODEL_FALLBACK_CHAIN = [
   "gemini-3.8-flash",   // 메인 (2026-09 GA)
   "gemini-3.8-flash",   // 재시도 (동일 모델, 1초 대기)
   "gemini-3.7-flash",   // 폴백 1
-  "gemini-2.5-flash",   // 폴백 2 (최종 안전망 — 2.5는 2026-09부터 기존 사용자만 접근 가능)
+  "gemini-3.6-flash",   // 폴백 2 (최종 안전망 — 2.5 Flash는 2026-12-01부터 3.5 Flash-Lite로 자동 전환돼 교체)
 ];
 
 // 생각(thinking) 토큰 제어: 생각 토큰이 maxOutputTokens를 함께 소모해
@@ -569,7 +569,8 @@ function extractLastSentences(content, maxSentences = 5) {
 function trimToLastSentence(content) {
   if (!content) return content;
   const trimmed = content.trimEnd();
-  if (/[.!?…]["'」』]?\s*$/.test(trimmed)) return content; // 이미 완성된 문장으로 끝남
+  // 닫는 따옴표: 곧은 따옴표("')뿐 아니라 모델이 자주 쓰는 둥근 따옴표(”’)도 포함해야 끝 따옴표가 잘리지 않는다
+  if (/[.!?…]["'”’」』]?\s*$/.test(trimmed)) return content; // 이미 완성된 문장으로 끝남
 
   const lastPunct = Math.max(
     trimmed.lastIndexOf('.'),
@@ -583,7 +584,7 @@ function trimToLastSentence(content) {
 
   // 닫는 따옴표가 구두점 바로 뒤에 오는 경우 포함
   const charAfter = trimmed[lastPunct + 1];
-  const endPos = /["'」』]/.test(charAfter) ? lastPunct + 2 : lastPunct + 1;
+  const endPos = /["'”’」』]/.test(charAfter) ? lastPunct + 2 : lastPunct + 1;
 
   const fragment = trimmed.slice(endPos).trim();
   const fragmentRatio = fragment.length / trimmed.length;
@@ -682,6 +683,25 @@ function isRetryableWithFallback(error) {
     msg.includes("ECONNRESET") ||
     msg.includes("ETIMEDOUT")
   );
+}
+
+// Gemini 오류를 사용자에게 보여줄 한국어 안내로 바꾼다 (영어 원문·URL이 앱 화면에 그대로 뜨지 않게)
+function friendlyAiError(error, fallback) {
+  const status = getErrorStatus(error);
+  const msg = (error?.message || "").toString();
+  if (status === 402 || /\b402\b|Payment Required|prepayment credits/i.test(msg)) {
+    logger.error("[결제] Gemini 선불 크레딧 소진 — AI Studio에서 충전 필요 (ai.studio/projects)");
+    return "지금 AI 집필 서비스를 점검하고 있어요. 잠시 후 다시 시도해주세요.";
+  }
+  if (status === 429 || /\b429\b|Resource exhausted|Too Many Requests/i.test(msg)) {
+    return "지금 이용자가 많아 AI가 바빠요. 잠시 후 다시 시도해주세요.";
+  }
+  if (status === 500 || status === 503 || /fetch failed|ECONNRESET|ETIMEDOUT|overloaded|Service Unavailable/i.test(msg)) {
+    return "AI 서버 연결이 불안정해요. 잠시 후 다시 시도해주세요.";
+  }
+  // 서버가 직접 만든 한국어 안내(안전 정책 제한 등)는 그대로 보여준다
+  if (/[가-힣]/.test(msg) && !/GoogleGenerativeAI|https?:\/\//.test(msg)) return msg;
+  return fallback;
 }
 
 // Gemini API 호출 함수 (폴백 체인 지원)
@@ -960,7 +980,7 @@ exports.generateBookAI = onCall(
         throw error;
       }
 
-      throw new HttpsError("internal", `책 생성 중 오류가 발생했습니다: ${error.message}`);
+      throw new HttpsError("internal", friendlyAiError(error, "책을 쓰는 중 문제가 생겼어요. 잠시 후 다시 시도해주세요."));
     } finally {
       if (progressRef) progressRef.delete().catch(() => {});
     }
@@ -1070,7 +1090,7 @@ exports.generateSeriesEpisode = onCall(
         throw error;
       }
 
-      throw new HttpsError("internal", `시리즈 집필 중 오류가 발생했습니다: ${error.message}`);
+      throw new HttpsError("internal", friendlyAiError(error, "다음 화를 쓰는 중 문제가 생겼어요. 잠시 후 다시 시도해주세요."));
     }
   }
 );
@@ -1182,7 +1202,7 @@ exports.translateStoryAI = onCall(
     } catch (error) {
       logger.error("[translateStoryAI] 에러:", error.message);
       if (error instanceof HttpsError) throw error;
-      throw new HttpsError("internal", `번역 중 오류가 발생했습니다: ${error.message}`);
+      throw new HttpsError("internal", friendlyAiError(error, "번역 중 문제가 생겼어요. 잠시 후 다시 시도해주세요."));
     }
   }
 );
@@ -1234,7 +1254,7 @@ exports.analyzeReportAI = onCall(
     } catch (error) {
       logger.error("[analyzeReportAI] 에러:", error.message);
       if (error instanceof HttpsError) throw error;
-      throw new HttpsError("internal", `신고 분석 중 오류가 발생했습니다: ${error.message}`);
+      throw new HttpsError("internal", friendlyAiError(error, "신고 분석 중 문제가 생겼어요. 잠시 후 다시 시도해주세요."));
     }
   }
 );
@@ -1360,7 +1380,7 @@ async function generateCoverImage(book, options, tag) {
     logger.info(`[${tag}] 프롬프트:`, imagePrompt);
   } catch (err) {
     logger.error(`[${tag}] 프롬프트 생성 실패:`, err.message);
-    throw new HttpsError("internal", `이미지 프롬프트 생성 실패: ${err.message}`);
+    throw new HttpsError("internal", friendlyAiError(err, "AI 표지 생성에 실패했습니다. 잠시 후 다시 시도해주세요."));
   }
   imagePrompt += " No text, letters, numbers, logos or watermarks anywhere; any paper, page, card or sign is blank. Full-bleed artwork reaching every edge, no border or paper margin.";
 
