@@ -27,26 +27,34 @@ const GEMINI_API_KEY = process.env.GEMINI_API_KEY || process.env.GOOGLE_GENERATI
 
 // Gemini API 모델 설정 (장애 시 순서대로 폴백)
 // 429/500/503/타임아웃 발생 시 다음 순위로 자동 전환
+// 2026-12-10 실측(같은 지침·모델만 교체·블라인드 평가): Gemini 4 Neon(생각 low)이 3.8 Flash(생각 high)보다
+// 로맨스·추리·에세이 모두 크게 우세(45~47점 vs 28~36점, 60점 만점)하고 3편 모두 실패 없이 생성 → 메인으로 교체.
 const MODEL_FALLBACK_CHAIN = [
-  "gemini-3.8-flash",   // 메인 (2026-09 GA)
-  "gemini-3.8-flash",   // 재시도 (동일 모델, 1초 대기)
-  "gemini-3.7-flash",   // 폴백 1
-  "gemini-3.6-flash",   // 폴백 2 (최종 안전망 — 2.5 Flash는 2026-12-01부터 3.5 Flash-Lite로 자동 전환돼 교체)
+  "gemini-4-neon",      // 메인
+  "gemini-3.8-flash",   // 폴백 1 (이전 메인)
+  "gemini-3.7-flash",   // 폴백 2 (최종 안전망)
 ];
 
 // 생각(thinking) 토큰 제어: 생각 토큰이 maxOutputTokens를 함께 소모해
 // 본문 없이 MAX_TOKENS로 끝나는(빈 응답) 문제가 있음 → 생각량을 정하고 그만큼 한도를 늘린다.
 const THINKING_LEVEL = "low"; // 기본값 (3.7/3.8 Flash는 minimal 미지원)
 const THINKING_HEADROOM_3X = { low: 2048, medium: 8192, high: 32768 }; // 실측: high는 추리물에서 생각 1.5만 토큰까지 사용 (과금은 실사용량만)
+// Gemini 4는 같은 수준에서도 훨씬 많이 생각한다 (실측: Neon low가 추리물에서 생각 8.7천 토큰, medium은 1.5만 토큰 넘어 한도 초과)
+const THINKING_HEADROOM_4X = { low: 12288, medium: 24576, high: 40960 };
 const THINKING_BUDGET_25 = { low: 512, medium: 1024, high: 2048 }; // 2.5 Pro 최소 128, Flash 0=끄기
+// 본문 집필용 생각 수준은 모델 세대별로 다르게: Gemini 4는 low로 충분(high는 5분 넘게 생각해 연결이 끊김), 3.x는 high
+const STORY_THINKING_BY_FAMILY = { 4: "low", 3: "high" };
 function applyThinkingConfig(modelName, generationConfig, level = THINKING_LEVEL) {
+  const family = /^gemini-4/.test(modelName) ? 4 : /^gemini-3/.test(modelName) ? 3 : null;
+  if (level === "story") level = STORY_THINKING_BY_FAMILY[family] || "high";
   if (/^gemini-2\.5/.test(modelName)) {
     const budget = /flash-lite/.test(modelName) ? 0 : THINKING_BUDGET_25[level];
     generationConfig.thinkingConfig = { thinkingBudget: budget };
     if (generationConfig.maxOutputTokens) generationConfig.maxOutputTokens += budget;
-  } else if (/^gemini-3/.test(modelName)) {
+  } else if (family) {
     generationConfig.thinkingConfig = { thinkingLevel: level };
-    if (generationConfig.maxOutputTokens) generationConfig.maxOutputTokens += THINKING_HEADROOM_3X[level];
+    const headroom = family === 4 ? THINKING_HEADROOM_4X : THINKING_HEADROOM_3X;
+    if (generationConfig.maxOutputTokens) generationConfig.maxOutputTokens += headroom[level];
     // Gemini 3 가이드: temperature/topP 조정은 루프·품질 저하 유발 → 기본값 사용
     delete generationConfig.temperature;
     delete generationConfig.topP;
@@ -796,14 +804,25 @@ const QC_THRESHOLDS = {
   },
 };
 
-// 본문 집필은 생각을 충분히 하게 둔다 (실측: 3.8 Flash high로 6~7천 자 약 45초)
-const STORY_THINKING_LEVEL = "high";
+// 본문 집필 사고 수준: 모델 세대별로 정함 (Gemini 4는 low, 3.x는 high — applyThinkingConfig 참고)
+// 실측(2026-12-10): Neon low가 high와 품질 차이 작고, high는 300초 시간 초과 위험
+const STORY_THINKING_LEVEL = "story";
 
 // 한 번의 호출로 본문 전체 집필. 언어 오염(한자·외국 문자)이나 한도 초과로 잘리면 1회 재시도.
 async function writeStory(system, user, maxTokens) {
   let text = "";
   for (let attempt = 0; attempt < 2; attempt++) {
-    const result = await callGemini(system, user, undefined, true, 0, maxTokens, { thinkingLevel: STORY_THINKING_LEVEL });
+    let result;
+    try {
+      result = await callGemini(system, user, undefined, true, 0, maxTokens, { thinkingLevel: STORY_THINKING_LEVEL });
+    } catch (error) {
+      // 재시도가 실패해도 이미 받은 본문이 있으면 그것을 쓴다 (전부 버리고 실패 처리하지 않음)
+      if (text) {
+        logger.warn(`[writeStory] 재시도 실패, 앞선 본문(${text.length}자) 사용: ${error.message}`);
+        break;
+      }
+      throw error;
+    }
     // '소지(素地)'처럼 괄호 안에 병기한 한자는 지우고 검사
     const candidate = (result.content || "").replace(/\s*\([一-鿿]+\)/g, "").trim();
     // 잘린 본문보다는 직전의 온전한 본문이 낫다 (재시도도 잘리면 더 긴 쪽 사용)
