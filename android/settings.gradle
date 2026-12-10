@@ -1,3 +1,8 @@
+// JDK 21 미설치 환경에서 Gradle이 툴체인(JDK 21)을 자동 다운로드하도록 설정
+plugins {
+    id 'org.gradle.toolchains.foojay-resolver-convention' version '0.8.0'
+}
+
 include ':app'
 include ':capacitor-cordova-android-plugins'
 project(':capacitor-cordova-android-plugins').projectDir = new File('./capacitor-cordova-android-plugins/')
